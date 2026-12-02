@@ -5268,12 +5268,34 @@ function FunilManutencaoView({ tmDue, tmFailures, stage, setStage, planningItems
   const ordO = (o) => { const i = FUNIL_ORIGENS.indexOf(o); return i < 0 ? 99 : i; };
   const lista = rows.filter((r) => sitOk(r) && (!f.origens.length || f.origens.includes(r.origem)) && (f.dec === "Todas" || (f.dec === "Sem decisão" ? !r.decs.length : r.decs.includes(f.dec))) && (!f.busca || norm(`${r.nome} ${r.area} ${r.empresa} ${r.plano}`).includes(norm(f.busca))));
   lista.sort((a, b) => ordO(a.origem) - ordO(b.origem));
+  const exportarTabela = () => {
+    const ordO2 = (o) => { const i = FUNIL_ORIGENS.indexOf(o); return i < 0 ? 99 : i; };
+    const dtf = (v) => (v ? String(v).replace("T", " ") : "");
+    const linhas = [...rows].sort((a, b) => ordO2(a.origem) - ordO2(b.origem)).map((r) => {
+      const ex = r.execs || [];
+      return {
+        "Origem": r.origem, "Item": r.nome, "Área": r.area || "", "Empresa": r.empresa || "", "Plano de ação": r.plano || "", "Detalhe": r.info || "",
+        "Impacto": r.impacto === "—" ? "" : r.impacto, "Status": r.status || "", "Decisão": (r.decs || []).join(" + "),
+        "Duração (h)": durEfH(r.decs || [], r.duracaoH) || "", "Precisa de material": r.material ? "Sim" : "Não", "PO": r.po || "", "Análise": r.analise || "",
+        "Port Call(s)": ex.map((e) => (e.pc ? portCallLabel(e.pc) : "")).filter(Boolean).join(" | "),
+        "Início": ex.map((e) => dtf(e.ini)).filter(Boolean).join(" | "), "Fim": ex.map((e) => dtf(e.fim)).filter(Boolean).join(" | "),
+        "% executado": ex.length ? ex.map((e) => `${Number(e.pct) || 0}%`).join(" | ") : "", "Confirmado em Serviços": ex.length ? (ex.every((e) => e.conf) ? "Sim" : "Não") : "",
+      };
+    });
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(linhas.length ? linhas : [{ "—": "Sem itens" }]);
+    ws["!cols"] = [14, 40, 16, 16, 40, 34, 10, 14, 28, 11, 12, 12, 30, 34, 18, 18, 14, 14].map((w) => ({ wch: w }));
+    XLSX.utils.book_append_sheet(wb, ws, "Planejamento");
+    XLSX.writeFile(wb, `genesis-planejamento-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  };
+
   const filtros = (comDec) => (
     <div className="g-filterbar" style={{ padding: "10px 16px", marginBottom: 12, borderRadius: 6 }}>
       <div className="g-field"><label>Buscar</label><input type="text" value={f.busca} onChange={(e) => setF((p) => ({ ...p, busca: e.target.value }))} placeholder="nome, área, empresa…" /></div>
       <div className="g-field"><label>Situação</label><select value={f.sit} onChange={(e) => setF((p) => ({ ...p, sit: e.target.value }))}>{["Em aberto", "Concluídos", "Cancelados", "Todos"].map((o) => <option key={o}>{o}</option>)}</select></div>
       <div className="g-field"><label>Origem (marque uma ou mais)</label><div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontSize: 12.5, paddingTop: 4 }}><label style={{ display: "flex", gap: 4, alignItems: "center", fontWeight: 700 }}><input type="checkbox" checked={!f.origens.length} onChange={() => setF((p) => ({ ...p, origens: [] }))} />Todas</label>{FUNIL_ORIGENS.map((o) => <label key={o} style={{ display: "flex", gap: 4, alignItems: "center", fontWeight: 600 }}><input type="checkbox" checked={f.origens.includes(o)} onChange={(e) => setF((p) => ({ ...p, origens: e.target.checked ? [...p.origens, o] : p.origens.filter((x) => x !== o) }))} />{o}</label>)}</div></div>
       {comDec && <div className="g-field"><label>Decisão</label><select value={f.dec} onChange={(e) => setF((p) => ({ ...p, dec: e.target.value }))}>{["Todas", "Sem decisão", ...FUNIL_DECISOES].map((o) => <option key={o}>{o}</option>)}</select></div>}
+      <div className="g-field" style={{ marginLeft: "auto", justifyContent: "flex-end" }}><button className="g-btn g-keep" onClick={exportarTabela} title="Exporta todos os itens (sem aplicar os filtros)">📊 Exportar tabela (Excel)</button></div>
     </div>
   );
 
