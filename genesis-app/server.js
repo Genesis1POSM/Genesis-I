@@ -1,7 +1,7 @@
 import express from "express";
 import path from "path";
 import { fileURLToPath } from "url";
-import { acharUsuario, mesclarMateriais, mesclarBordo, canonMat } from "./matmerge.js";
+import { acharUsuario, mesclarMateriais, mesclarBordo, canonMat, chavesEditaveis } from "./matmerge.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -171,7 +171,8 @@ async function salvarEstado(req, res) {
       /* usuários agora são gravados só por PUT /api/usuarios; aqui só entram se o servidor ainda não tiver nenhum (primeira carga) */
       if ("users" in data && Array.isArray(atualU.users) && atualU.users.length && !ehAdm0) delete data.users;
       if (u0 && u0.role === "viewer" && !(u0.admin === true || (u0.admin === undefined && String(u0.username || "").toLowerCase() === "lethicia"))) {
-        for (const k of Object.keys(data)) if (!["matReqs", "matDeleted", "tmBordo", "bordoDeleted"].includes(k)) delete data[k];
+        const liberadas = ["matReqs", "matDeleted", "tmBordo", "bordoDeleted", ...chavesEditaveis(u0)];
+        for (const k of Object.keys(data)) if (!liberadas.includes(k)) delete data[k];
       }
     }
     if (Array.isArray(data.matReqs)) {
