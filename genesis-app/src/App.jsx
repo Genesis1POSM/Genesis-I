@@ -1192,6 +1192,7 @@ const PERM_TABS = [
   { key: "tmmaster", label: "TM Master" },
   { key: "certificacoes", label: "Certificações" },
   { key: "estoque", label: "Estoque de Bordo" },
+  { key: "cobranca", label: "Cobrança Semanal" },
   { key: "materials", label: "Materiais" },
   { key: "payments", label: "Pagamentos" },
   { key: "costs", label: "Custos" },
@@ -1204,10 +1205,11 @@ const CHAVES_ABA = {
   tmmaster: ["tmDue", "tmHistory", "tmDueSnapshots", "tmFailures", "regObrig", "planosBordo"],
   certificacoes: ["certificacoes"],
   estoque: ["estoqueBordo"],
+  cobranca: ["cobrancaSemanal"],
   payments: ["payments", "serviceInvoices"],
   costs: ["exchangeRate", "opCategories", "materials"],
 };
-const EDIT_TABS = [["materials", "Materiais (todos os departamentos)"], ["manutencao", "Manutenção"], ["tmmaster", "TM Master"], ["certificacoes", "Certificações"], ["estoque", "Estoque de Bordo"], ["payments", "Pagamentos"], ["costs", "Custos"]];
+const EDIT_TABS = [["materials", "Materiais (todos os departamentos)"], ["manutencao", "Manutenção"], ["tmmaster", "TM Master"], ["certificacoes", "Certificações"], ["estoque", "Estoque de Bordo"], ["cobranca", "Cobrança Semanal"], ["payments", "Pagamentos"], ["costs", "Custos"]];
 const chavesEditaveisU = (u) => [...new Set((Array.isArray(u && u.editTabs) ? u.editTabs : []).flatMap((t) => CHAVES_ABA[t] || []))];
 /* "Serviços" e "Planejamento" viraram a aba "Manutenção": quem tinha uma delas ganha Manutenção */
 const normTabs = (tabs) => (Array.isArray(tabs) ? [...new Set(tabs.map((k) => (k === "services" || k === "planejamento" ? "manutencao" : k)))] : tabs);
@@ -1603,6 +1605,7 @@ export default function Root() {
   const [reparoItens, setReparoItens] = useState([]);
   const [certificacoes, setCertificacoes] = useState([]);
   const [estoqueBordo, setEstoqueBordo] = useState({ itens: [], crit: {}, cobr: {} });
+  const [cobrancaSemanal, setCobrancaSemanal] = useState({ config: { dia: 1, para: {} }, log: {} });
   const [planosBordo, setPlanosBordo] = useState([]);
 
   /* carrega o estado salvo assim que o site abre — igual para qualquer usuário que entrar.
@@ -1646,6 +1649,7 @@ export default function Root() {
           if (Array.isArray(d.reparoItens)) setReparoItens(d.reparoItens);
           if (Array.isArray(d.certificacoes)) setCertificacoes(d.certificacoes);
           if (d.estoqueBordo && Array.isArray(d.estoqueBordo.itens)) setEstoqueBordo(d.estoqueBordo);
+          if (d.cobrancaSemanal && d.cobrancaSemanal.config) setCobrancaSemanal(d.cobrancaSemanal);
           if (Array.isArray(d.planosBordo)) setPlanosBordo(d.planosBordo);
           if (d.tmFailures) setTmFailures({ ...INITIAL_TM_FAILURES, ...d.tmFailures });
         }
@@ -1668,8 +1672,8 @@ export default function Root() {
   React.useEffect(() => {
     if (!loaded || !saveEnabled) return;
     const cargaMat = matReqs;
-    const cheio = () => { const T = { workPackages, materials, payments, serviceInvoices, portCallMeta, opCategories, exchangeRate, planningItems, docagemItems, tmDue, tmHistory, tmDueSnapshots, tmFailures, portcallReqs, reparoItens, certificacoes, estoqueBordo, planosBordo, regObrig: regObrig || undefined }; if (!roMode) return full(); const o = { matReqs, matDeleted, tmBordo, bordoDeleted }; chavesEditaveisU(currentUser).forEach((k) => { o[k] = T[k]; }); return o; };
-    const full = () => ({ workPackages, materials, payments, serviceInvoices, portCallMeta, opCategories, exchangeRate, planningItems, docagemItems, tmDue, tmHistory, tmDueSnapshots, tmFailures, tmBordo, portcallReqs, reparoItens, certificacoes, estoqueBordo, planosBordo, matReqs, matDeleted, bordoDeleted, regObrig: regObrig || undefined });
+    const cheio = () => { const T = { workPackages, materials, payments, serviceInvoices, portCallMeta, opCategories, exchangeRate, planningItems, docagemItems, tmDue, tmHistory, tmDueSnapshots, tmFailures, portcallReqs, reparoItens, certificacoes, estoqueBordo, cobrancaSemanal, planosBordo, regObrig: regObrig || undefined }; if (!roMode) return full(); const o = { matReqs, matDeleted, tmBordo, bordoDeleted }; chavesEditaveisU(currentUser).forEach((k) => { o[k] = T[k]; }); return o; };
+    const full = () => ({ workPackages, materials, payments, serviceInvoices, portCallMeta, opCategories, exchangeRate, planningItems, docagemItems, tmDue, tmHistory, tmDueSnapshots, tmFailures, tmBordo, portcallReqs, reparoItens, certificacoes, estoqueBordo, cobrancaSemanal, planosBordo, matReqs, matDeleted, bordoDeleted, regObrig: regObrig || undefined });
     /* primeira rodada após o carregamento: só memoriza o que já está no servidor (não reenvia tudo) */
     if (lastSentRef.current === null) { const f0 = cheio(); const b0 = {}; Object.keys(f0).forEach((k) => { b0[k] = JSON.stringify(f0[k] === undefined ? null : f0[k]); }); lastSentRef.current = b0; return; }
     const seq = ++seqSaveRef.current;
@@ -1712,7 +1716,7 @@ export default function Root() {
       }).catch((e) => { setSaveStatus("erro"); setAvisoSalvar(`Não foi possível salvar no servidor agora (${(e && e.message) || "sem conexão"}). Suas alterações ficam neste navegador e o portal tenta de novo sozinho.`); clearTimeout(retryRef.current); retryRef.current = setTimeout(() => setSaveRetry((n) => n + 1), 8000); });
     }, 700);
     return () => clearTimeout(t);
-  }, [loaded, saveEnabled, roMode, currentUserRaw?.id, JSON.stringify(currentUser?.editTabs || []), workPackages, materials, payments, serviceInvoices, portCallMeta, opCategories, exchangeRate, planningItems, docagemItems, tmDue, tmHistory, tmDueSnapshots, tmFailures, tmBordo, portcallReqs, reparoItens, certificacoes, estoqueBordo, planosBordo, matReqs, matDeleted, bordoDeleted, regObrig, saveRetry]);
+  }, [loaded, saveEnabled, roMode, currentUserRaw?.id, JSON.stringify(currentUser?.editTabs || []), workPackages, materials, payments, serviceInvoices, portCallMeta, opCategories, exchangeRate, planningItems, docagemItems, tmDue, tmHistory, tmDueSnapshots, tmFailures, tmBordo, portcallReqs, reparoItens, certificacoes, estoqueBordo, cobrancaSemanal, planosBordo, matReqs, matDeleted, bordoDeleted, regObrig, saveRetry]);
 
   /* atualiza Materiais a cada 20 s com o que os outros departamentos salvaram */
   const salvarUsuariosAgora = React.useCallback(async () => {
@@ -1816,7 +1820,7 @@ export default function Root() {
       tmDueSnapshots={tmDueSnapshots} setTmDueSnapshots={podeK("tmDueSnapshots") ? setTmDueSnapshots : noop}
       tmFailures={tmFailures} setTmFailures={podeK("tmFailures") ? setTmFailures : noop}
       tmBordo={tmBordo} setTmBordo={setTmBordo} setBordoDeleted={setBordoDeleted} regObrig={regObrig} setRegObrig={podeK("regObrig") ? setRegObrig : noop}
-      portcallReqs={portcallReqs} setPortcallReqs={podeK("portcallReqs") ? setPortcallReqs : noop} reparoItens={reparoItens} setReparoItens={podeK("reparoItens") ? setReparoItens : noop} certificacoes={certificacoes} setCertificacoes={podeK("certificacoes") ? setCertificacoes : noop} estoqueBordo={estoqueBordo} setEstoqueBordo={podeK("estoqueBordo") ? setEstoqueBordo : noop} planosBordo={planosBordo} setPlanosBordo={podeK("planosBordo") ? setPlanosBordo : noop}
+      portcallReqs={portcallReqs} setPortcallReqs={podeK("portcallReqs") ? setPortcallReqs : noop} reparoItens={reparoItens} setReparoItens={podeK("reparoItens") ? setReparoItens : noop} certificacoes={certificacoes} setCertificacoes={podeK("certificacoes") ? setCertificacoes : noop} estoqueBordo={estoqueBordo} setEstoqueBordo={podeK("estoqueBordo") ? setEstoqueBordo : noop} cobrancaSemanal={cobrancaSemanal} setCobrancaSemanal={podeK("cobrancaSemanal") ? setCobrancaSemanal : noop} planosBordo={planosBordo} setPlanosBordo={podeK("planosBordo") ? setPlanosBordo : noop}
       loadError={loadError}
     />
       {false && avisoSalvar && (
@@ -1837,7 +1841,7 @@ function Genesis({ currentUser, onLogout, readOnly: readOnlyBase, editTabs, user
   serviceInvoices, setServiceInvoices, portCallMeta, setPortCallMeta,
   opCategories, setOpCategories, exchangeRate, setExchangeRate,
   planningItems, setPlanningItems, docagemItems, setDocagemItems,
-  tmDue, setTmDue, tmHistory, setTmHistory, tmDueSnapshots, setTmDueSnapshots, tmFailures, setTmFailures, tmBordo, setTmBordo, setBordoDeleted, regObrig, setRegObrig, portcallReqs, setPortcallReqs, reparoItens, setReparoItens, certificacoes, setCertificacoes, estoqueBordo, setEstoqueBordo, planosBordo, setPlanosBordo, loadError }) {
+  tmDue, setTmDue, tmHistory, setTmHistory, tmDueSnapshots, setTmDueSnapshots, tmFailures, setTmFailures, tmBordo, setTmBordo, setBordoDeleted, regObrig, setRegObrig, portcallReqs, setPortcallReqs, reparoItens, setReparoItens, certificacoes, setCertificacoes, estoqueBordo, setEstoqueBordo, cobrancaSemanal, setCobrancaSemanal, planosBordo, setPlanosBordo, loadError }) {
   const isAdmin = isAdminUser(currentUser);
   const allowedTabs = allowedTabsOf(currentUser);
   const [tabState, setTab] = useState(allowedTabs[0]);
@@ -2971,6 +2975,7 @@ function Genesis({ currentUser, onLogout, readOnly: readOnlyBase, editTabs, user
     { key: "tmmaster", label: "TM Master", icon: Gauge },
     { key: "certificacoes", label: "Certificações", icon: ClipboardList },
     { key: "estoque", label: "Estoque de Bordo", icon: Package },
+    { key: "cobranca", label: "Cobrança Semanal", icon: Bell },
     { key: "materials", label: "Materiais", icon: Package },
     { key: "payments", label: "Pagamentos", icon: Wallet },
     { key: "costs", label: "Custos", icon: Calculator },
@@ -3075,7 +3080,7 @@ function Genesis({ currentUser, onLogout, readOnly: readOnlyBase, editTabs, user
         </div>
         <div className="g-flex" style={{ gap: 8, flexWrap: "wrap" }}>
           <input ref={fileInputRef} type="file" accept=".xlsx,.xls" style={{ display: "none" }} onChange={handleImportFile} />
-          {tab !== "tmmaster" && tab !== "certificacoes" && tab !== "estoque" && tab !== "materials" && !(tab === "manutencao" && manSub !== "services") && <button className="g-btn g-edit-only" onClick={handleImportClick} title="Importar planilha (.xlsx) — reconhece abas Servicos, Materiais, Pagamentos, StatusPagamentos e Alocacoes"><Upload size={14} />Importar</button>}
+          {tab !== "tmmaster" && tab !== "certificacoes" && tab !== "estoque" && tab !== "cobranca" && tab !== "materials" && !(tab === "manutencao" && manSub !== "services") && <button className="g-btn g-edit-only" onClick={handleImportClick} title="Importar planilha (.xlsx) — reconhece abas Servicos, Materiais, Pagamentos, StatusPagamentos e Alocacoes"><Upload size={14} />Importar</button>}
           {tab !== "materials" && <button className="g-btn" onClick={() => exportXlsxFn && exportXlsxFn()} disabled={!exportXlsxFn} style={{ opacity: exportXlsxFn ? 1 : 0.5 }} title="Exportar em planilha (.xlsx) o conteúdo desta página, já filtrado"><Download size={14} />Exportar planilha</button>}
           {tab !== "materials" && <button className="g-btn" onClick={() => reportFn && reportFn()} disabled={!reportFn}
             title="Exportar relatório em PDF, com o conteúdo exato da página aberta"><FileText size={14} />Exportar relatório</button>}
@@ -3157,6 +3162,10 @@ function Genesis({ currentUser, onLogout, readOnly: readOnlyBase, editTabs, user
             docagemItems={docagemItems} updDocagem={updDocagem} remDocagem={remDocagem} addDocagemItem={addDocagemItem}
             handleImportDocagem={handleImportDocagem} planosBordo={planosBordo} setPlanosBordo={setPlanosBordo} planSubTab={planSubTab} setPlanSubTab={setPlanSubTab} setPlanningItems={setPlanningItems} setDocagemItems={setDocagemItems}
             newRowId={newRowId} handleImportPlanejamento={handleImportPlanejamento} />
+        )}
+
+        {tab === "cobranca" && (
+          <CobrancaSemanalView cobrancaSemanal={cobrancaSemanal} setCobrancaSemanal={setCobrancaSemanal} tmDue={tmDue} tmFailures={tmFailures} planningItems={planningItems} docagemItems={docagemItems} workPackages={workPackages} reparoItens={reparoItens} tmBordo={tmBordo} regObrig={regObrig} certificacoes={certificacoes} estoqueBordo={estoqueBordo} matReqs={matReqs} currentUser={currentUser} readOnly={readOnly} irPara={(t) => { setReportFn(null); setExportXlsxFn(null); setTab(t); }} />
         )}
 
         {tab === "estoque" && (
@@ -4128,6 +4137,138 @@ function PortcallRequestView({ portcallReqs, setPortcallReqs, planningItems, tmD
           </div>
         </>
       )}
+    </>
+  );
+}
+
+/* ============================================================
+   COBRANÇA SEMANAL — TM Master, Manutenção, Registro de Bordo, Certificados e Estoque de Bordo
+   ============================================================ */
+const COB_AREAS = [["tm", "TM Master", "tmmaster"], ["man", "Manutenção", "manutencao"], ["bordo", "Registro de Bordo", "tmmaster"], ["cert", "Certificados", "certificacoes"], ["est", "Estoque de Bordo", "estoque"]];
+const DIAS_SEM = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
+const cobDiasDesde = (d, hoje) => (isIsoD(String(d || "").slice(0, 10)) ? Math.floor((new Date(hoje + "T00:00:00") - new Date(String(d).slice(0, 10) + "T00:00:00")) / 86400000) : null);
+const cobUltima = (cs, a) => { const l = ((cs && cs.log) || {})[a] || []; return l.length ? l[l.length - 1] : null; };
+function CobrancaSemanalView({ cobrancaSemanal, setCobrancaSemanal, tmDue, tmFailures, planningItems, docagemItems, workPackages, reparoItens, tmBordo, regObrig, certificacoes, estoqueBordo, matReqs, currentUser, readOnly, irPara }) {
+  const CS = cobrancaSemanal && cobrancaSemanal.config ? cobrancaSemanal : { config: { dia: 1, para: {} }, log: {} };
+  const hoje = todayISO();
+  const [msg, setMsg] = useState("");
+  const setCS = (fn) => setCobrancaSemanal((cur) => fn(cur && cur.config ? cur : { config: { dia: 1, para: {} }, log: {} }));
+  const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+  /* ---------- levantamento de cada área ---------- */
+  const dados = useMemo(() => {
+    const D = {};
+    /* TM Master */
+    const venc = jobsAVencer(tmDue, 30, true);
+    const vencidos = venc.filter((x) => x.dias < 0), prox = venc.filter((x) => x.dias >= 0);
+    const F = tmFailures || FR_EMPTY; const gaps = frGaps(F, hoje);
+    D.tm = { kpis: [["Jobs vencidos", vencidos.length, vencidos.length ? "var(--crit)" : "var(--ok)"], ["Vencem em até 30 dias", prox.length, prox.length ? "var(--warn)" : "var(--ok)"], ["Failure Reports abertos", gaps.length, gaps.length ? "var(--warn)" : "var(--ok)"], ["FR sem job", gaps.filter((g) => g.noJob).length, gaps.some((g) => g.noJob) ? "var(--crit)" : "var(--ok)"]], pend: vencidos.length + gaps.filter((g) => g.noJob).length,
+      tabelas: [
+        { t: "Jobs vencidos e a vencer em até 30 dias", cols: ["Job", "Descrição", "Departamento", "Prioridade", "Vencimento", "Situação"], rows: venc.slice(0, 60).map((x) => [`${x.d.jobType || ""} ${x.d.jobNo || ""}`.trim(), x.d.jobName || x.d.component || "", x.d.department || "", x.d.pri || "", x.d.dueDate ? fmtDataCompleta(String(x.d.dueDate).slice(0, 10)) : "", x.dias < 0 ? `vencido há ${-x.dias} d` : `vence em ${x.dias} d`]), extra: venc.length > 60 ? `… e mais ${venc.length - 60}` : "" },
+        { t: "Failure Reports abertos sem job", cols: ["FR", "Descrição", "Departamento", "Aberto há", "Falta"], rows: gaps.filter((g) => g.noJob).slice(0, 60).map((g) => [g.r.no, g.r.name || "", g.r.department || "", `${g.dias ?? "?"} d`, g.falta.join(", ")]), extra: "" },
+      ] };
+    /* Manutenção */
+    const abertos = [...(planningItems || []), ...(docagemItems || [])].filter((p) => p.status !== "Concluído" && p.status !== "Cancelado");
+    const semDec = abertos.filter((p) => !normDecs(p.decisao).length);
+    const atras = (workPackages || []).filter((w) => w.status !== "Concluído" && w.status !== "Cancelado" && w.end && String(w.end).slice(0, 10) < hoje);
+    const rr = (reparoItens || []).filter((r) => r.status !== "RECEBIDO" && isIsoD(r.dataEnvio) && cobDiasDesde(r.dataEnvio, hoje) > 90);
+    D.man = { kpis: [["Mapeados em aberto", abertos.length, "var(--teal)"], ["Sem decisão", semDec.length, semDec.length ? "var(--warn)" : "var(--ok)"], ["Serviços atrasados", atras.length, atras.length ? "var(--crit)" : "var(--ok)"], ["Reparo e Retorno > 90 d", rr.length, rr.length ? "var(--warn)" : "var(--ok)"]], pend: semDec.length + atras.length + rr.length,
+      tabelas: [
+        { t: "Itens mapeados sem decisão (onde serão executados)", cols: ["Item", "Origem", "Área"], rows: semDec.slice(0, 60).map((p) => [p.nome || "", p.origem || "", p.departamento || ""]), extra: semDec.length > 60 ? `… e mais ${semDec.length - 60}` : "" },
+        { t: "Serviços com data final vencida e não concluídos", cols: ["Serviço", "Empresa", "Fim previsto", "Status", "Progresso"], rows: atras.slice(0, 60).map((w) => [w.name || "", w.empresa || "", fmtDataCompleta(String(w.end).slice(0, 10)), w.status || "", `${w.progress || 0}%`]), extra: "" },
+        { t: "Reparo e Retorno em aberto há mais de 90 dias", cols: ["Item", "Fornecedor", "Enviado em", "Dias", "PO"], rows: rr.slice(0, 60).map((r) => [r.item || r.desc || "", r.fornecedor || "", fmtDataCompleta(String(r.dataEnvio).slice(0, 10)), cobDiasDesde(r.dataEnvio, hoje), r.po || ""]), extra: "" },
+      ] };
+    /* Registro de Bordo: dias sem registro por departamento (desde o início do controle) */
+    const obrig = (Array.isArray(regObrig) && regObrig.length ? regObrig : BORDO_DEPTS).filter((d) => BORDO_DEPTS.includes(d));
+    const feito = new Set((tmBordo || []).map((r) => `${r.departamento}|${r.data}`));
+    const dias = []; { const d = new Date(BORDO_INICIO + "T00:00:00"); while (d.toISOString().slice(0, 10) < hoje && dias.length < 400) { dias.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`); d.setDate(d.getDate() + 1); } }
+    const faltas = obrig.map((dp) => { const f = dias.filter((x) => !feito.has(`${dp}|${x}`)); return { dp, n: f.length, ult7: f.filter((x) => cobDiasDesde(x, hoje) <= 7).length, lista: f.slice(-7) }; });
+    const totF = faltas.reduce((t, x) => t + x.n, 0);
+    D.bordo = { kpis: [["Dias sem registro (total)", totF, totF ? "var(--crit)" : "var(--ok)"], ...faltas.slice(0, 3).map((x) => [x.dp, `${x.n} d`, x.n ? "var(--warn)" : "var(--ok)"])], pend: totF,
+      tabelas: [{ t: "Dias sem Registro de Bordo por departamento", cols: ["Departamento", "Dias sem registro (total)", "Nos últimos 7 dias", "Últimos dias pendentes"], rows: faltas.map((x) => [x.dp, x.n, x.ult7, x.lista.map((d) => fmtDataCompleta(d).slice(0, 5)).join(", ") || "—"]), extra: "Cada departamento deve registrar atividade ou marcar “sem atividade” todos os dias." }] };
+    /* Certificados */
+    const cs = (certificacoes || []).map((c) => ({ ...c, _s: certStatus(c, hoje) })).filter((c) => c._s.k === "Vencido" || c._s.k.startsWith("Vencendo")).sort((a, b) => a._s.d - b._s.d);
+    D.cert = { kpis: [["Vencidos", cs.filter((c) => c._s.k === "Vencido").length, cs.some((c) => c._s.k === "Vencido") ? "var(--crit)" : "var(--ok)"], ["Vencendo em até 90 d", cs.filter((c) => c._s.k !== "Vencido").length, cs.some((c) => c._s.k !== "Vencido") ? "var(--warn)" : "var(--ok)"], ["Total cadastrado", (certificacoes || []).length, "var(--teal)"]], pend: cs.length,
+      tabelas: [{ t: "Certificados vencidos ou vencendo em até 90 dias", cols: ["Certificado", "Tipo", "Emissor", "Validade", "Situação", "Responsável"], rows: cs.slice(0, 80).map((c) => [c.nome, c.tipo, c.emissor || "", c.validade ? fmtDataCompleta(c.validade) : "", c._s.d < 0 ? `vencido há ${-c._s.d} d` : `vence em ${c._s.d} d`, c.responsavel || ""]), extra: "" }] };
+    /* Estoque de Bordo (críticos abaixo do mínimo / no mínimo, cruzados com Materiais) */
+    const itens = (estoqueBordo && estoqueBordo.itens) || [];
+    const crit = (estoqueBordo && estoqueBordo.crit) || {};
+    const idx = new Map(); (matReqs || []).filter((m) => !reqFechada(m)).forEach((m) => { const k = String(m.sap || "").toLowerCase().replace(/[^a-z0-9]/g, ""); if (k.length >= 3) { if (!idx.has(k)) idx.set(k, []); idx.get(k).push(m); } });
+    const est = itens.filter((it) => (it.min || 0) > 0 && (it.est || 0) <= (it.min || 0)).map((it) => {
+      const ehC = crit[it.k] !== undefined ? !!crit[it.k] : EST_CRIT_CATS.includes(it.cat);
+      const keys = [estSap(it), String(it.pn || "")].map((x) => x.toLowerCase().replace(/[^a-z0-9]/g, "")).filter((x) => x.length >= 3);
+      const reqs = keys.flatMap((k) => idx.get(k) || []);
+      return { it, crit: ehC, sit: (it.est || 0) <= 0 ? "Zerado" : (it.est || 0) < it.min ? "Abaixo do mínimo" : "No mínimo", reqs, comp: estComp(it) };
+    });
+    const cr = est.filter((x) => x.crit);
+    const crSem = cr.filter((x) => x.sit !== "No mínimo" && !x.reqs.length && !(x.it.ped > 0));
+    D.est = { kpis: [["Críticos zerados/abaixo", cr.filter((x) => x.sit !== "No mínimo").length, cr.some((x) => x.sit !== "No mínimo") ? "var(--crit)" : "var(--ok)"], ["Críticos sem requisição", crSem.length, crSem.length ? "var(--crit)" : "var(--ok)"], ["Críticos no mínimo", cr.filter((x) => x.sit === "No mínimo").length, "var(--warn)"], ["Não críticos zerados/abaixo", est.filter((x) => !x.crit && x.sit !== "No mínimo").length, "var(--warn)"]], pend: crSem.length, vazio: !itens.length,
+      tabelas: [{ t: "Itens críticos zerados / abaixo do mínimo / no mínimo", cols: ["Item", "Componente (estimado)", "Part No", "Estoque", "Mínimo", "Situação", "Requisição"], rows: cr.sort((a, b) => (a.sit === "No mínimo") - (b.sit === "No mínimo")).slice(0, 80).map((x) => [x.it.n, x.comp, x.it.pn || "", x.it.est, x.it.min, x.sit, x.reqs.length ? `${x.reqs[0].status}${x.reqs[0].po ? ` · PO ${x.reqs[0].po}` : ""}` : (x.it.ped > 0 ? `pedido TM (${x.it.ped})` : "SEM REQUISIÇÃO")]), extra: cr.length > 80 ? `… e mais ${cr.length - 80} (ver aba Estoque de Bordo)` : "" }] };
+    return D;
+  }, [tmDue, tmFailures, planningItems, docagemItems, workPackages, reparoItens, tmBordo, regObrig, certificacoes, estoqueBordo, matReqs]);
+
+  /* ---------- e-mail em tabelas ---------- */
+  const htmlArea = (a, nome) => {
+    const d = dados[a]; const th = (t) => `<th style="border:1px solid #bbb;background:#1d4f80;color:#fff;padding:5px 7px;font-size:12px;text-align:left">${esc(t)}</th>`; const td = (t) => `<td style="border:1px solid #ccc;padding:4px 7px;font-size:12px;vertical-align:top">${esc(t)}</td>`;
+    let h = `<h2 style="font-size:16px;color:#fff;background:#1d4f80;padding:6px 10px;margin:18px 0 6px">${esc(nome)}</h2><p style="margin:2px 0 8px;font-size:13px">${d.kpis.map(([r, v]) => `<b>${esc(r)}:</b> ${esc(v)}`).join(" &nbsp;|&nbsp; ")}</p>`;
+    d.tabelas.forEach((t) => { if (!t.rows.length) return; h += `<h3 style="font-size:13.5px;margin:10px 0 2px">${esc(t.t)} (${t.rows.length}${t.extra && t.extra.startsWith("…") ? "+" : ""})</h3><table style="border-collapse:collapse;width:100%;margin:2px 0 8px"><tr>${t.cols.map(th).join("")}</tr>${t.rows.map((r) => `<tr>${r.map(td).join("")}</tr>`).join("")}</table>${t.extra ? `<p style="font-size:11.5px;color:#666;margin:0 0 6px">${esc(t.extra)}</p>` : ""}`; });
+    if (!d.tabelas.some((t) => t.rows.length)) h += `<p style="color:#1E8449"><b>Sem pendências.</b></p>`;
+    return h;
+  };
+  const registrar = (areas, obs) => setCS((c) => { const log = { ...(c.log || {}) }; areas.forEach((a) => { log[a] = [...(log[a] || []), { data: hoje, por: currentUser?.name || "", obs: obs || "" }]; }); return { ...c, log }; });
+  const cobrar = async (areas) => {
+    const nomes = areas.map((a) => COB_AREAS.find((x) => x[0] === a)[1]);
+    const html = `<div style="font-family:Arial,sans-serif;font-size:13px"><p>Prezados,</p><p>segue a <b>cobrança semanal</b> (${esc(new Date().toLocaleDateString("pt-BR"))}) referente a: <b>${esc(nomes.join(", "))}</b>. Favor atualizar/regularizar os itens abaixo e responder com o andamento.</p>${areas.map((a, i) => htmlArea(a, nomes[i])).join("")}<p>Obrigado.</p></div>`;
+    const txt = html.replace(/<\/(tr|h2|h3|p)>/g, "\n").replace(/<\/t[hd]>/g, " | ").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+    try {
+      if (window.ClipboardItem && navigator.clipboard.write) await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([html], { type: "text/html" }), "text/plain": new Blob([txt], { type: "text/plain" }) })]); else await navigator.clipboard.writeText(txt);
+      setMsg("E-mail copiado com as tabelas — cole (Ctrl+V) no corpo do e-mail que abriu."); } catch (e) { setMsg("Não consegui copiar automaticamente."); }
+    setTimeout(() => setMsg(""), 7000);
+    const para = [...new Set(areas.flatMap((a) => String((CS.config.para || {})[a] || "").split(/[;,]/).map((x) => x.trim()).filter(Boolean)))].join(",");
+    registrar(areas, "e-mail de cobrança");
+    window.location.href = `mailto:${para}?subject=${encodeURIComponent(`Cobrança semanal — ${nomes.join(" / ")}`)}&body=${encodeURIComponent("Prezados,\n\n[Cole aqui a cobrança com Ctrl+V — as tabelas já estão copiadas]\n")}`;
+  };
+  const venceu = (a) => { const u = cobUltima(CS, a); const d = u ? cobDiasDesde(u.data, hoje) : null; return d === null || d >= 7; };
+  const hojeDia = new Date().getDay();
+  const aCobrar = COB_AREAS.filter(([a]) => venceu(a));
+  return (
+    <>
+      <div className="g-alert" style={{ marginBottom: 12, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", background: aCobrar.length ? "rgba(229,72,77,.08)" : "rgba(47,163,107,.10)" }}>
+        <Bell size={15} />
+        <span style={{ flex: 1 }}>{hojeDia === Number(CS.config.dia) && <b>Hoje é dia de cobrança semanal. </b>}{aCobrar.length ? <><b>{aCobrar.length} área(s)</b> sem cobrança há 7 dias ou mais: {aCobrar.map((x) => x[1]).join(", ")}.</> : "Todas as áreas foram cobradas nos últimos 7 dias."}</span>
+        <span style={{ fontSize: 12.5 }}>Dia da cobrança: <select value={CS.config.dia} disabled={readOnly} onChange={(e) => setCS((c) => ({ ...c, config: { ...c.config, dia: Number(e.target.value) } }))} style={{ padding: "3px 6px", fontSize: 12.5 }}>{DIAS_SEM.map((n, i) => <option key={i} value={i}>{n}</option>)}</select></span>
+        {!readOnly && <button className="g-btn primary g-keep" onClick={() => cobrar(COB_AREAS.map((x) => x[0]))}>✉ Cobrar tudo em um e-mail</button>}
+      </div>
+      {msg && <div className="g-alert" style={{ marginBottom: 12 }}>{msg}</div>}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))", gap: 14 }}>
+        {COB_AREAS.map(([a, nome, tabAba]) => {
+          const d = dados[a]; const u = cobUltima(CS, a); const dd = u ? cobDiasDesde(u.data, hoje) : null; const v = venceu(a);
+          return (
+            <div key={a} className="g-panel" style={{ borderLeft: `4px solid ${v ? "var(--crit)" : "var(--ok)"}` }}>
+              <div className="g-panel-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <span className="g-panel-title">{nome}</span>
+                <b style={{ fontSize: 12, color: v ? "var(--crit)" : "var(--ok)" }}>{u ? (dd === 0 ? "cobrado hoje" : `última cobrança há ${dd} d`) : "nunca cobrado"}{v && u ? " — cobrar" : ""}</b>
+              </div>
+              <div style={{ padding: "4px 16px 14px" }}>
+                {d.vazio && <div className="g-muted" style={{ fontSize: 12, marginBottom: 6 }}>Nenhum estoque importado ainda (aba Estoque de Bordo).</div>}
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 8, marginBottom: 10 }}>
+                  {d.kpis.map(([r, val, cor]) => <div key={r} style={{ border: "1px solid var(--border)", borderRadius: 6, padding: "6px 10px" }}><div className="g-muted" style={{ fontSize: 11 }}>{r}</div><div style={{ fontSize: 22, fontWeight: 800, color: cor }}>{val}</div></div>)}
+                </div>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
+                  <label style={{ fontSize: 12, fontWeight: 600 }}>Para:</label>
+                  <input type="text" disabled={readOnly} value={(CS.config.para || {})[a] || ""} placeholder="e-mails separados por vírgula" onChange={(e) => setCS((c) => ({ ...c, config: { ...c.config, para: { ...(c.config.para || {}), [a]: e.target.value } } }))} style={{ flex: 1, padding: "4px 8px", border: "1px solid var(--border)", borderRadius: 4, fontSize: 12 }} />
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  {!readOnly && <button className="g-btn primary g-keep" onClick={() => cobrar([a])}>✉ Cobrar {nome}</button>}
+                  {!readOnly && <button className="g-btn g-keep" onClick={() => { registrar([a], "cobrança feita fora do sistema"); setMsg(`Cobrança de ${nome} registrada.`); setTimeout(() => setMsg(""), 4000); }} title="Use se você cobrou por outro meio (WhatsApp, reunião)">Já cobrei (registrar)</button>}
+                  {irPara && <button className="g-btn g-keep" onClick={() => irPara(tabAba)}>Abrir aba</button>}
+                </div>
+                {u && <div className="g-muted" style={{ fontSize: 11, marginTop: 8 }}>Histórico: {((CS.log || {})[a] || []).slice(-4).reverse().map((x) => `${fmtDataCompleta(x.data)}${x.por ? ` (${x.por})` : ""}`).join(" · ")}</div>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </>
   );
 }
