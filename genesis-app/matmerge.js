@@ -70,3 +70,13 @@ export function mesclarBordo(a, ad, r, rd, u) {
   });
   return mesclarLista(a, ad, rec, rd, (d, row) => podeEditarBordo(u, d) || donoBordo(row, u));
 }
+
+/* Visualizador com permissão de edição por aba (u.editTabs): quais chaves do estado cada aba grava */
+export const CHAVES_ABA = {
+  manutencao: ["workPackages", "materials", "planningItems", "docagemItems", "portCallMeta", "portcallReqs", "reparoItens"],
+  tmmaster: ["tmDue", "tmHistory", "tmDueSnapshots", "tmFailures", "regObrig", "planosBordo"],
+  certificacoes: ["certificacoes"],
+  payments: ["payments", "serviceInvoices"],
+  costs: ["exchangeRate", "opCategories"],
+};
+export const chavesEditaveis = (u) => [...new Set((Array.isArray(u && u.editTabs) ? u.editTabs : []).flatMap((t) => CHAVES_ABA[t] || []))];
