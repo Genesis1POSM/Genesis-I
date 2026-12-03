@@ -4252,7 +4252,6 @@ function EstoqueBordoView({ estoqueBordo, setEstoqueBordo, matReqs, setMatReqs, 
     setE((c) => ({ ...c, cobr: { ...(c.cobr || {}), [m.id]: [...((c.cobr || {})[m.id] || []), { data: hoje, por: currentUser?.name || "", obs: obs.trim() }] } }));
   };
   /* e-mail de cobrança: tudo que não está OK (críticos primeiro, depois não críticos), cruzado com Materiais */
-  const [emailEdit, setEmailEdit] = useState(null);
   const sugQtd = (l) => Math.max(1, (l.max > l.min ? l.max : l.min) - (l.est || 0) - (l.ped || 0));
   const atrasada = (r) => (r._d ?? 0) >= prazo;
   const clsDe = (l) => (l.reqs.length ? (l.reqs.every(atrasada) ? "atraso" : "andamento") : (l.ped || 0) > 0 ? "andamento" : l.falta > 0 ? "baixo" : "acab");
@@ -4260,22 +4259,45 @@ function EstoqueBordoView({ estoqueBordo, setEstoqueBordo, matReqs, setMatReqs, 
   const SEC = [["baixo", "ZERADO / ABAIXO DO MÍNIMO e SEM REQUISIÇÃO — favor criar a requisição (informar Part No/SAP e quantidade) ou justificar"], ["acab", "NO MÍNIMO (acabando) e SEM REQUISIÇÃO — qualquer consumo deixa abaixo do mínimo; requisitar a reposição"], ["atraso", `COM REQUISIÇÃO ABERTA HÁ ${prazo}+ DIAS — favor informar previsão de entrega`], ["andamento", "COM REQUISIÇÃO/PEDIDO EM ANDAMENTO (dentro do prazo) — apenas acompanhar"]];
   const cont = (crit, c) => alvo.filter((l) => l.crit === crit && l.cls === c).length;
   const emailSem = alvo.filter((l) => l.cls === "baixo"), emailAcab = alvo.filter((l) => l.cls === "acab"), emailAtraso = alvo.filter((l) => l.cls === "atraso"), emailAndando = alvo.filter((l) => l.cls === "andamento");
-  const gerado = useMemo(() => {
+  const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const COR_CLS = { baixo: "#C0392B", acab: "#B7950B", atraso: "#D35400", andamento: "#1E8449" };
+  const emailHtml = useMemo(() => {
     if (!alvo.length) return "";
-    const L = (l) => `${l.n} | ${l.comp} | Part No ${l.pn || "—"}${estSap(l) ? ` / SAP ${estSap(l)}` : ""} | ${l.loc || "—"} | estoque ${l.est} — MÍNIMO ${l.min}${l.max ? ` / máx ${l.max}` : ""}`;
-    const extra = (l) => { if (l.cls === "baixo") return ` | faltam ${l.falta} | sugestão: ${sugQtd(l)} ${l.um || ""}`; if (l.cls === "acab") return ` | sugestão: ${sugQtd(l)} ${l.um || ""}`; if (l.reqs.length) { const r = l.reqs[0]; return ` | requisição de ${r.dataSolicitacao ? fmtDataCompleta(String(r.dataSolicitacao).slice(0, 10)) : "—"} (${r._d ?? "?"} d) | ${r.status}${r.po ? ` | PO ${r.po}` : ""}${r.rc ? ` | RC ${r.rc}` : ""} | qtd ${r.quantidade}`; } return ` | em pedido no TM: ${l.ped}`; };
-    let t = "Prezados,\n\nsegue o controle de estoque mínimo de bordo cruzado com as requisições de Materiais. Estão listados os itens ZERADOS, ABAIXO DO MÍNIMO e NO MÍNIMO (itens em situação OK ficam de fora), primeiro os CRÍTICOS e depois os não críticos. Para cada item: componente/equipamento (estimado), Part No, local, estoque atual e o MÍNIMO a bordo. Lista completa no anexo (Excel).\n";
-    [[true, "ITENS CRÍTICOS"], [false, "ITENS NÃO CRÍTICOS"]].forEach(([cr, nome]) => {
-      if (!alvo.some((l) => l.crit === cr)) return;
-      t += `\n==================== ${nome} ====================\n`;
-      let n = 0;
-      SEC.forEach(([c, tit]) => { const it = alvo.filter((l) => l.crit === cr && l.cls === c); if (!it.length) return; n++; t += `\n${n}) ${tit} (${it.length}):\n` + it.slice(0, 80).map((l, i) => `${i + 1}. ${L(l)}${extra(l)}`).join("\n") + (it.length > 80 ? `\n… e mais ${it.length - 80} (ver anexo).` : "") + "\n"; });
+    const th = (t, bg) => `<th style="border:1px solid #bbb;background:${bg};color:#fff;padding:5px 7px;font-size:12px;text-align:left;white-space:nowrap">${t}</th>`;
+    const td = (t, extra = "") => `<td style="border:1px solid #ccc;padding:4px 7px;font-size:12px;vertical-align:top;${extra}">${t}</td>`;
+    const tabela = (itens, c) => {
+      const cor = COR_CLS[c]; const comReq = c === "atraso" || c === "andamento";
+      const cab = ["#", "Item", "Componente (estimado)", "Part No / SAP", "Local", "Estoque", "Mínimo", ...(comReq ? ["Requisição (Materiais)", "Qtd req."] : c === "baixo" ? ["Falta", "Qtd sugerida"] : ["Qtd sugerida"])].map((h) => th(h, cor)).join("");
+      const linhas = itens.map((l, i) => {
+        const r = l.reqs[0];
+        const extra = comReq ? (r ? td(`${esc(r.status)} · <b>${r._d ?? "?"} d</b> (${r.dataSolicitacao ? fmtDataCompleta(String(r.dataSolicitacao).slice(0, 10)) : "—"})${r.po ? ` · PO ${esc(r.po)}` : ""}${r.rc ? ` · RC ${esc(r.rc)}` : ""}`) + td(esc(r.quantidade)) : td(`em pedido no TM (${l.ped})`) + td("—")) : c === "baixo" ? td(`<b style="color:#C0392B">${l.falta}</b>`) + td(`${sugQtd(l)} ${esc(l.um || "")}`) : td(`${sugQtd(l)} ${esc(l.um || "")}`);
+        return `<tr>${td(i + 1)}${td(`<b>${esc(l.n)}</b>`)}${td(esc(l.comp))}${td(`${esc(l.pn || "—")}${estSap(l) ? `<br>SAP ${esc(estSap(l))}` : ""}`)}${td(esc(l.loc || "—"))}${td(`<b>${l.est}</b>`, "text-align:center")}${td(`<b>${l.min}</b>`, "text-align:center")}${extra}</tr>`;
+      }).join("");
+      return `<table style="border-collapse:collapse;width:100%;margin:4px 0 14px"><tr>${cab}</tr>${linhas}</table>`;
+    };
+    let h = `<div style="font-family:Arial,sans-serif;font-size:13px"><p>Prezados,</p><p>segue o controle de <b>estoque mínimo de bordo</b>, cruzado com as requisições da aba Materiais do Genesis (posição de ${esc(new Date().toLocaleDateString("pt-BR"))}). Estão listados os itens <b>zerados, abaixo do mínimo e no mínimo</b> (itens OK ficam de fora), separados por prioridade e por situação. Em cada tabela constam o estoque atual e o <b>mínimo</b> a bordo.</p>`;
+    [[true, "ITENS CRÍTICOS", "#C0392B"], [false, "ITENS NÃO CRÍTICOS", "#34495E"]].forEach(([cr, nome, cor]) => {
+      const dele = alvo.filter((l) => l.crit === cr); if (!dele.length) return;
+      h += `<h2 style="font-size:16px;color:#fff;background:${cor};padding:6px 10px;margin:18px 0 6px">${nome} (${dele.length})</h2>`;
+      SEC.forEach(([c, tit]) => { const it = dele.filter((l) => l.cls === c); if (!it.length) return; h += `<h3 style="font-size:13.5px;color:${COR_CLS[c]};margin:10px 0 2px">${esc(tit)} — ${it.length} item(ns)</h3>` + tabela(it, c); });
     });
-    return t + "\nObrigado.";
+    return h + "<p>Obrigado.</p></div>";
   }, [alvo, prazo]);
-  const emailTxt = emailEdit !== null ? emailEdit : gerado;
-  const copiarEmail = async () => { try { await navigator.clipboard.writeText(emailTxt); setMsg("Texto copiado."); } catch { setMsg("Não foi possível copiar."); } setTimeout(() => setMsg(""), 4000); };
-  const emailCobrar = () => { window.location.href = `mailto:?subject=${encodeURIComponent("Estoque mínimo de bordo — cobrança de requisições")}&body=${encodeURIComponent(emailTxt)}`; };
+  const emailTxt = useMemo(() => emailHtml.replace(/<\/(tr|h2|h3|p)>/g, "\n").replace(/<\/t[hd]>/g, " | ").replace(/<br>/g, " ").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">"), [emailHtml]);
+  const [para, setPara] = useState(() => { try { return localStorage.getItem("genesis_estoque_para") || ""; } catch (e) { return ""; } });
+  const copiarEmail = async () => {
+    try {
+      if (window.ClipboardItem && navigator.clipboard.write) await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([emailHtml], { type: "text/html" }), "text/plain": new Blob([emailTxt], { type: "text/plain" }) })]);
+      else await navigator.clipboard.writeText(emailTxt);
+      setMsg("E-mail copiado com as tabelas — cole (Ctrl+V) no corpo do e-mail."); return true;
+    } catch (e) { setMsg("Não foi possível copiar. Selecione a pré-visualização abaixo e copie manualmente."); return false; } finally { setTimeout(() => setMsg(""), 6000); }
+  };
+  const emailCobrar = async () => {
+    try { localStorage.setItem("genesis_estoque_para", para); } catch (e) { /* ignora */ }
+    await copiarEmail();
+    const corpo = "Prezados,\n\n[Cole aqui o e-mail com Ctrl+V — as tabelas já estão copiadas]\n";
+    window.location.href = `mailto:${para.split(/[;,]/).map((x) => x.trim()).filter(Boolean).join(",")}?subject=${encodeURIComponent("Estoque mínimo de bordo — itens críticos e não críticos para requisição")}&body=${encodeURIComponent(corpo)}`;
+  };
   const registrarCobrancaEmail = () => {
     setE((c) => { const cobr = { ...(c.cobr || {}) }; alvo.filter((l) => l.cls !== "andamento").forEach((l) => { cobr["B:" + l.k] = [...(cobr["B:" + l.k] || []), { data: hoje, por: currentUser?.name || "", obs: "e-mail de cobrança" }]; }); return { ...c, cobr }; });
     setMsg(`Cobrança registrada em ${alvo.filter((l) => l.cls !== "andamento").length} item(ns).`); setTimeout(() => setMsg(""), 5000);
@@ -4390,14 +4412,14 @@ function EstoqueBordoView({ estoqueBordo, setEstoqueBordo, matReqs, setMatReqs, 
               ))}
             </tbody>
           </table>
-          <textarea className="g-edit-wrap" rows={10} style={{ width: "100%", fontFamily: "inherit", fontSize: 12.5 }} value={emailTxt} onChange={(e) => setEmailEdit(e.target.value)} placeholder="Importe o estoque para gerar o e-mail." />
+          <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8, flexWrap: "wrap" }}><label style={{ fontSize: 12.5, fontWeight: 600 }}>Para:</label><input type="text" value={para} onChange={(e) => setPara(e.target.value)} placeholder="e-mails separados por vírgula" style={{ flex: 1, minWidth: 260, padding: "5px 8px", border: "1px solid var(--border)", borderRadius: 4, fontSize: 12.5 }} /></div>
+          <div style={{ border: "1px solid var(--border)", borderRadius: 6, background: "#fff", color: "#111", maxHeight: 420, overflow: "auto", padding: 12 }} dangerouslySetInnerHTML={{ __html: emailHtml || "<i>Importe o estoque para gerar o e-mail.</i>" }} />
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
-            <button className="g-btn primary g-keep" disabled={!alvo.length} onClick={emailCobrar}>✉ Abrir e-mail</button>
-            <button className="g-btn g-keep" disabled={!alvo.length} onClick={copiarEmail}>Copiar texto</button>
+            <button className="g-btn primary g-keep" disabled={!alvo.length} onClick={emailCobrar}>✉ Abrir e-mail (tabelas)</button>
+            <button className="g-btn g-keep" disabled={!alvo.length} onClick={copiarEmail}>Copiar e-mail (tabelas)</button>
             <button className="g-btn g-keep" disabled={!alvo.length} onClick={baixarAnexo} title="Excel com a lista completa (críticos primeiro), para anexar ao e-mail">⬇ Anexo (Excel)</button>
             <button className="g-btn g-keep" disabled={!alvo.length} onClick={() => baixarPng(false)} title="Imagem do quantitativo, para anexar ao e-mail">🖼 Baixar imagem do quantitativo</button>
             <button className="g-btn g-keep" disabled={!alvo.length} onClick={() => baixarPng(true)} title="Copia a imagem para colar (Ctrl+V) no corpo do e-mail">Copiar imagem</button>
-            {emailEdit !== null && <button className="g-btn g-keep" onClick={() => setEmailEdit(null)}>Refazer texto</button>}
             {!readOnly && <button className="g-btn g-keep" disabled={!alvo.length} onClick={registrarCobrancaEmail} title="Guarda a data da cobrança em cada item, para você ver quem já foi cobrado">Registrar que cobrei</button>}
           </div>
         </div>
