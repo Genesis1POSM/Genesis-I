@@ -16,9 +16,12 @@ export function acharUsuario(users, nome, senha) {
   return (users || []).find((u) => String(u.username || "").trim().toLowerCase() === n && String(u.password) === String(senha)) || null;
 }
 const ehAdmin = (u) => !!u && (u.admin === true || (u.admin === undefined && String(u.username || "").toLowerCase() === "lethicia"));
+/* perfil "Editor" sem nenhum departamento marcado = edita todos (só "Visualizador" depende da marcação por departamento) */
+export const editorLivreMat = (u) => !!u && ((u.role !== "viewer" && !(Array.isArray(u.matDepts) && u.matDepts.length) && !u.matDept) || (u.role === "viewer" && Array.isArray(u.editTabs) && u.editTabs.includes("materials")));
+export const editorLivreBordo = (u) => !!u && u.role !== "viewer" && !(Array.isArray(u.bordoDepts) && u.bordoDepts.length);
 export function podeEditarDepto(u, depto) {
   if (!u) return false;
-  if (ehAdmin(u)) return true;
+  if (ehAdmin(u) || editorLivreMat(u)) return true;
   const ds = (Array.isArray(u.matDepts) ? u.matDepts : u.matDept ? [u.matDept] : []).map(canonDept).filter((d) => MAT_DEPTS.includes(d));
   return ds.includes("Almoxarifado") || ds.includes(canonDept(depto));
 }
@@ -48,7 +51,7 @@ const normB = (v) => String(v || "").trim().toLowerCase();
 export const donoBordo = (r, u) => !!(r && u) && (r.criadoPor ? r.criadoPor === u.username : !!normB(r.por) && (normB(r.por) === normB(u.name) || normB(r.por) === normB(u.username)));
 export function podeEditarBordo(u, depto) {
   if (!u) return false;
-  if (ehAdmin(u)) return true;
+  if (ehAdmin(u) || editorLivreBordo(u)) return true;
   const base = Array.isArray(u.bordoDepts) ? u.bordoDepts : (Array.isArray(u.matDepts) ? u.matDepts : u.matDept ? [u.matDept] : []);
   return base.map(canonDept).filter((d) => BORDO_DEPTS.includes(d)).includes(canonDept(depto));
 }
@@ -77,6 +80,13 @@ export const CHAVES_ABA = {
   tmmaster: ["tmDue", "tmHistory", "tmDueSnapshots", "tmFailures", "regObrig", "planosBordo"],
   certificacoes: ["certificacoes"],
   payments: ["payments", "serviceInvoices"],
-  costs: ["exchangeRate", "opCategories"],
+  costs: ["exchangeRate", "opCategories", "materials"],
 };
 export const chavesEditaveis = (u) => [...new Set((Array.isArray(u && u.editTabs) ? u.editTabs : []).flatMap((t) => CHAVES_ABA[t] || []))];
+
+/* Editor: grava só as abas liberadas para ele (as chaves das abas não liberadas são ignoradas) */
+export const chavesBloqueadas = (u) => {
+  if (!u || !Array.isArray(u.tabs) || !u.tabs.length) return [];
+  return Object.entries(CHAVES_ABA).filter(([aba]) => !u.tabs.includes(aba)).flatMap(([, ks]) => ks)
+    .filter((k) => !Object.entries(CHAVES_ABA).some(([aba, ks2]) => u.tabs.includes(aba) && ks2.includes(k)));
+};
