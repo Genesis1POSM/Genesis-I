@@ -4232,24 +4232,27 @@ function EstoqueBordoView({ estoqueBordo, setEstoqueBordo, matReqs, setMatReqs, 
   const [inclNaoCrit, setInclNaoCrit] = useState(false);
   const [emailEdit, setEmailEdit] = useState(null);
   const sugQtd = (l) => Math.max(1, (l.max > l.min ? l.max : l.min) - (l.est || 0) - (l.ped || 0));
-  const alvo = useMemo(() => linhas.filter((l) => l.falta > 0 && (l.crit || inclNaoCrit)).sort((a, b) => (b.crit - a.crit) || (b.falta - a.falta)), [linhas, inclNaoCrit]);
+  const alvo = useMemo(() => linhas.filter((l) => l.sit !== "OK" && (l.min || 0) > 0 && (l.crit || inclNaoCrit)).sort((a, b) => (b.crit - a.crit) || (b.falta - a.falta)), [linhas, inclNaoCrit]);
   const emailSem = useMemo(() => alvo.filter((l) => l.semReq), [alvo]);
+  const emailAcab = useMemo(() => alvo.filter((l) => l.sit === "No mínimo" && !l.reqs.length && (l.ped || 0) <= 0), [alvo]);
   const emailAtraso = useMemo(() => alvo.filter((l) => l.reqs.length && l.reqs.every((r) => (r._d ?? 0) >= prazo)), [alvo, prazo]);
   const emailAndando = alvo.filter((l) => l.reqs.length && !l.reqs.every((r) => (r._d ?? 0) >= prazo)).length;
   const gerado = useMemo(() => {
-    if (!emailSem.length && !emailAtraso.length) return "";
-    const L = (l) => `${l.n}${l.crit ? " [CRÍTICO]" : ""} | Part No ${l.pn || "—"}${estSap(l) ? ` / SAP ${estSap(l)}` : ""} | ${l.loc || "—"} | estoque ${l.est} / mín ${l.min}`;
-    let t = "Prezados,\n\nsegue o controle de estoque mínimo de bordo cruzado com as requisições de Materiais.\n";
-    if (emailSem.length) t += `\n1) SEM REQUISIÇÃO — itens abaixo do mínimo. Favor criar a requisição (informar Part No/SAP e quantidade) ou justificar:\n` + emailSem.slice(0, 60).map((l, i) => `${i + 1}. ${L(l)} | sugestão: ${sugQtd(l)} ${l.um || ""}`).join("\n") + (emailSem.length > 60 ? `\n… e mais ${emailSem.length - 60} item(ns) (ver o Genesis).` : "") + "\n";
-    if (emailAtraso.length) t += `\n${emailSem.length ? "2" : "1"}) REQUISIÇÃO EM ABERTO HÁ ${prazo}+ DIAS — favor informar previsão de entrega:\n` + emailAtraso.slice(0, 60).map((l, i) => { const r = l.reqs[0]; return `${i + 1}. ${L(l)} | requisição de ${r.dataSolicitacao ? fmtDataCompleta(String(r.dataSolicitacao).slice(0, 10)) : "—"} (${r._d ?? "?"} dias) | ${r.status}${r.po ? ` | PO ${r.po}` : ""}${r.rc ? ` | RC ${r.rc}` : ""} | qtd ${r.quantidade}`; }).join("\n") + (emailAtraso.length > 60 ? `\n… e mais ${emailAtraso.length - 60} item(ns).` : "") + "\n";
+    if (!emailSem.length && !emailAcab.length && !emailAtraso.length) return "";
+    const L = (l) => `${l.n}${l.crit ? " [CRÍTICO]" : ""} | Part No ${l.pn || "—"}${estSap(l) ? ` / SAP ${estSap(l)}` : ""} | ${l.loc || "—"} | estoque ${l.est} — MÍNIMO ${l.min}${l.max ? ` / máx ${l.max}` : ""}`;
+    let n = 0; const sec = (titulo, itens, extra) => { n++; return `\n${n}) ${titulo}\n` + itens.slice(0, 60).map((l, i) => `${i + 1}. ${L(l)}${extra(l)}`).join("\n") + (itens.length > 60 ? `\n… e mais ${itens.length - 60} item(ns) (ver o Genesis).` : "") + "\n"; };
+    let t = "Prezados,\n\nsegue o controle de estoque mínimo de bordo cruzado com as requisições de Materiais (itens em situação OK não estão na lista). Para cada item está indicado o estoque atual e o MÍNIMO que deve haver a bordo.\n";
+    if (emailSem.length) t += sec("ABAIXO DO MÍNIMO e SEM REQUISIÇÃO — favor criar a requisição (informar Part No/SAP e quantidade) ou justificar:", emailSem, (l) => ` | faltam ${l.falta} | sugestão: ${sugQtd(l)} ${l.um || ""}`);
+    if (emailAcab.length) t += sec("NO MÍNIMO (acabando) e SEM REQUISIÇÃO — qualquer consumo deixa o item abaixo do mínimo; requisitar a reposição:", emailAcab, (l) => ` | sugestão: ${sugQtd(l)} ${l.um || ""}`);
+    if (emailAtraso.length) t += sec(`REQUISIÇÃO EM ABERTO HÁ ${prazo}+ DIAS — favor informar previsão de entrega:`, emailAtraso, (l) => { const r = l.reqs[0]; return ` | requisição de ${r.dataSolicitacao ? fmtDataCompleta(String(r.dataSolicitacao).slice(0, 10)) : "—"} (${r._d ?? "?"} dias) | ${r.status}${r.po ? ` | PO ${r.po}` : ""}${r.rc ? ` | RC ${r.rc}` : ""} | qtd ${r.quantidade}`; });
     return t + "\nObrigado.";
-  }, [emailSem, emailAtraso, prazo]);
+  }, [emailSem, emailAcab, emailAtraso, prazo]);
   const emailTxt = emailEdit !== null ? emailEdit : gerado;
   const copiarEmail = async () => { try { await navigator.clipboard.writeText(emailTxt); setMsg("Texto copiado."); } catch { setMsg("Não foi possível copiar."); } setTimeout(() => setMsg(""), 4000); };
   const emailCobrar = () => { window.location.href = `mailto:?subject=${encodeURIComponent("Estoque mínimo de bordo — cobrança de requisições")}&body=${encodeURIComponent(emailTxt)}`; };
   const registrarCobrancaEmail = () => {
-    setE((c) => { const cobr = { ...(c.cobr || {}) }; [...emailSem, ...emailAtraso].forEach((l) => { cobr["B:" + l.k] = [...(cobr["B:" + l.k] || []), { data: hoje, por: currentUser?.name || "", obs: "e-mail de cobrança" }]; }); return { ...c, cobr }; });
-    setMsg(`Cobrança registrada em ${emailSem.length + emailAtraso.length} item(ns).`); setTimeout(() => setMsg(""), 5000);
+    setE((c) => { const cobr = { ...(c.cobr || {}) }; [...emailSem, ...emailAcab, ...emailAtraso].forEach((l) => { cobr["B:" + l.k] = [...(cobr["B:" + l.k] || []), { data: hoje, por: currentUser?.name || "", obs: "e-mail de cobrança" }]; }); return { ...c, cobr }; });
+    setMsg(`Cobrança registrada em ${emailSem.length + emailAcab.length + emailAtraso.length} item(ns).`); setTimeout(() => setMsg(""), 5000);
   };
   const ultCob = (l) => { const a = (E.cobr || {})["B:" + l.k] || []; return a.length ? a[a.length - 1] : null; };
   React.useEffect(() => {
@@ -4258,11 +4261,11 @@ function EstoqueBordoView({ estoqueBordo, setEstoqueBordo, matReqs, setMatReqs, 
       const wb = XLSX.utils.book_new();
       const lin = vis.map((l) => ({ Item: l.n, "Part No": l.pn, SAP: estSap(l), Local: l.loc, Categoria: l.cat, Crítico: l.crit ? "Sim" : "Não", Estoque: l.est, Mínimo: l.min, Máximo: l.max, "Em pedido (TM)": l.ped, Falta: Math.max(0, l.falta), Situação: l.sit, "Requisições abertas": l.reqs.map((r) => `${r.status} (${r._d ?? "?"} d${r.po ? `, PO ${r.po}` : ""})`).join(" | "), "Sem requisição": l.semReq ? "Sim" : "" }));
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(lin.length ? lin : [{ "—": "Sem itens" }]), "Estoque");
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([...emailSem.map((l) => ({ Cobrança: "Sem requisição — criar", Item: l.n, "Part No": l.pn, Local: l.loc, Estoque: l.est, Mínimo: l.min, Sugestão: sugQtd(l) })), ...emailAtraso.map((l) => ({ Cobrança: `Requisição em atraso (${l.reqs[0]._d} d)`, Item: l.n, "Part No": l.pn, Local: l.loc, Estoque: l.est, Mínimo: l.min, Sugestão: l.reqs[0].status }))]), "Cobrança");
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([...emailSem.map((l) => ({ Cobrança: "Sem requisição — criar", Item: l.n, "Part No": l.pn, Local: l.loc, Estoque: l.est, Mínimo: l.min, Sugestão: sugQtd(l) })), ...emailAcab.map((l) => ({ Cobrança: "No mínimo (acabando)", Item: l.n, "Part No": l.pn, Local: l.loc, Estoque: l.est, Mínimo: l.min, Sugestão: sugQtd(l) })), ...emailAtraso.map((l) => ({ Cobrança: `Requisição em atraso (${l.reqs[0]._d} d)`, Item: l.n, "Part No": l.pn, Local: l.loc, Estoque: l.est, Mínimo: l.min, Sugestão: l.reqs[0].status }))]), "Cobrança");
       XLSX.writeFile(wb, `genesis-estoque-bordo-${hoje}.xlsx`);
     });
     if (setReportFn) setReportFn(null);
-  }, [vis, emailSem, emailAtraso]);
+  }, [vis, emailSem, emailAcab, emailAtraso]);
   const corSit = { "Zerado": "var(--crit)", "Abaixo do mínimo": "var(--warn)", "No mínimo": "#C9A227", "OK": "var(--ok)" };
   const sel = { padding: "4px 6px", border: "1px solid var(--border)", borderRadius: 4, fontSize: 12, background: "var(--panel, #fff)", color: "var(--text)" };
   const paginas = Math.max(1, Math.ceil(vis.length / PAG));
@@ -4298,16 +4301,17 @@ function EstoqueBordoView({ estoqueBordo, setEstoqueBordo, matReqs, setMatReqs, 
         </div>
         <div style={{ padding: "4px 16px 14px" }}>
           <div style={{ display: "flex", gap: 22, flexWrap: "wrap", fontSize: 13, marginBottom: 8 }}>
-            <span><b style={{ color: "var(--crit)", fontSize: 18 }}>{emailSem.length}</b> abaixo do mínimo <b>sem requisição</b> → bordo precisa criar</span>
+            <span><b style={{ color: "var(--crit)", fontSize: 18 }}>{emailSem.length}</b> <b>abaixo do mínimo</b> sem requisição</span>
+            <span><b style={{ color: "#C9A227", fontSize: 18 }}>{emailAcab.length}</b> <b>no mínimo (acabando)</b> sem requisição</span>
             <span><b style={{ color: "var(--warn)", fontSize: 18 }}>{emailAtraso.length}</b> com requisição <b>aberta há {prazo}+ dias</b> → cobrar andamento</span>
-            <span><b style={{ color: "var(--ok)", fontSize: 18 }}>{emailAndando}</b> com requisição em dia (nada a fazer)</span>
+            <span><b style={{ color: "var(--ok)", fontSize: 18 }}>{emailAndando}</b> com requisição em dia (fora do e-mail)</span>
           </div>
           <textarea className="g-edit-wrap" rows={10} style={{ width: "100%", fontFamily: "inherit", fontSize: 12.5 }} value={emailTxt} onChange={(e) => setEmailEdit(e.target.value)} placeholder="Importe o estoque para gerar o e-mail." />
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
-            <button className="g-btn primary g-keep" disabled={!emailSem.length && !emailAtraso.length} onClick={emailCobrar}>✉ Abrir e-mail</button>
-            <button className="g-btn g-keep" disabled={!emailSem.length && !emailAtraso.length} onClick={copiarEmail}>Copiar texto</button>
+            <button className="g-btn primary g-keep" disabled={!emailSem.length && !emailAcab.length && !emailAtraso.length} onClick={emailCobrar}>✉ Abrir e-mail</button>
+            <button className="g-btn g-keep" disabled={!emailSem.length && !emailAcab.length && !emailAtraso.length} onClick={copiarEmail}>Copiar texto</button>
             {emailEdit !== null && <button className="g-btn g-keep" onClick={() => setEmailEdit(null)}>Refazer texto</button>}
-            {!readOnly && <button className="g-btn g-keep" disabled={!emailSem.length && !emailAtraso.length} onClick={registrarCobrancaEmail} title="Guarda a data da cobrança em cada item, para você ver quem já foi cobrado">Registrar que cobrei</button>}
+            {!readOnly && <button className="g-btn g-keep" disabled={!emailSem.length && !emailAcab.length && !emailAtraso.length} onClick={registrarCobrancaEmail} title="Guarda a data da cobrança em cada item, para você ver quem já foi cobrado">Registrar que cobrei</button>}
           </div>
         </div>
       </div>
@@ -4330,13 +4334,42 @@ function EstoqueBordoView({ estoqueBordo, setEstoqueBordo, matReqs, setMatReqs, 
                   <td style={{ color: l.falta > 0 ? "var(--crit)" : undefined, fontWeight: 700 }}>{l.falta > 0 ? l.falta : "—"}</td>
                   <td><b style={{ color: corSit[l.sit] }}>{l.sit}</b>{l.semReq && <div style={{ fontSize: 11, color: "var(--crit)" }}>sem requisição</div>}{ultCob(l) && <div className="g-muted" style={{ fontSize: 10.5 }}>cobrado em {fmtDataCompleta(ultCob(l).data)}</div>}</td>
                   <td style={{ fontSize: 11.5 }}>{l.reqs.length ? l.reqs.map((r) => <div key={r.id}>{r.status} · <b style={{ color: (r._d ?? 0) >= prazo ? "var(--crit)" : undefined }}>{r._d ?? "?"} d</b>{r.po ? ` · PO ${r.po}` : ""} · qtd {r.quantidade}</div>) : <span className="g-muted">—</span>}</td>
-                  <td>{!readOnly && l.falta > 0 && !l.reqs.length && <button className="g-btn primary g-keep" onClick={() => criarReq(l)} title="Cria a requisição em Materiais já preenchida">Criar requisição</button>}</td>
+                  <td></td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </div>
+      {linhas.length > 0 && (() => {
+        const sits = ["Zerado", "Abaixo do mínimo", "No mínimo", "OK"];
+        const mons = linhas.filter((l) => (l.min || 0) > 0 || l.crit);
+        const dados = sits.map((st) => ({ st, crit: mons.filter((l) => l.sit === st && l.crit).length, outros: mons.filter((l) => l.sit === st && !l.crit).length }));
+        const max = Math.max(1, ...dados.map((d) => d.crit + d.outros));
+        const rotulo = { "Zerado": "Zerado", "Abaixo do mínimo": "Abaixo do mínimo", "No mínimo": "No mínimo (acabando)", "OK": "OK" };
+        return (
+          <div className="g-panel" style={{ marginTop: 14 }}>
+            <div className="g-panel-head"><span className="g-panel-title">Quantitativo por situação do estoque ({mons.length} itens monitorados)</span></div>
+            <div style={{ padding: "6px 18px 16px" }}>
+              <div style={{ display: "flex", gap: 16, fontSize: 12, marginBottom: 8 }}>
+                <span><i style={{ display: "inline-block", width: 11, height: 11, background: "var(--crit)", borderRadius: 2, marginRight: 5 }} />Críticos</span>
+                <span><i style={{ display: "inline-block", width: 11, height: 11, background: "#8aa0b8", borderRadius: 2, marginRight: 5 }} />Não críticos</span>
+              </div>
+              {dados.map((d) => (
+                <div key={d.st} style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+                  <div style={{ width: 170, fontSize: 12.5, fontWeight: 600, color: corSit[d.st] }}>{rotulo[d.st]}</div>
+                  <div style={{ flex: 1, display: "flex", height: 26, background: "rgba(128,128,128,.10)", borderRadius: 4, overflow: "hidden" }}>
+                    {d.crit > 0 && <div title={`${d.crit} críticos`} style={{ width: `${(d.crit / max) * 100}%`, background: "var(--crit)", color: "#fff", fontSize: 11.5, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", minWidth: 22 }}>{d.crit}</div>}
+                    {d.outros > 0 && <div title={`${d.outros} não críticos`} style={{ width: `${(d.outros / max) * 100}%`, background: "#8aa0b8", color: "#fff", fontSize: 11.5, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", minWidth: 22 }}>{d.outros}</div>}
+                  </div>
+                  <div style={{ width: 54, textAlign: "right", fontWeight: 700 }}>{d.crit + d.outros}</div>
+                </div>
+              ))}
+              <div className="g-muted" style={{ fontSize: 11.5, marginTop: 6 }}>Considera os itens com mínimo definido ou críticos. “No mínimo” = estoque igual ao mínimo (qualquer consumo deixa abaixo).</div>
+            </div>
+          </div>
+        );
+      })()}
     </>
   );
 }
