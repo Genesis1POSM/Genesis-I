@@ -1194,6 +1194,16 @@ const PERM_TABS = [
 ];
 const isAdminUser = (u) => !!u && (u.admin === true || (u.admin === undefined && String(u.username || "").toLowerCase() === "lethicia"));
 const isViewerUser = (u) => !!u && !isAdminUser(u) && u.role === "viewer";
+/* Visualizador pode receber permissão de edição por aba (u.editTabs); mesma tabela do servidor (matmerge.js) */
+const CHAVES_ABA = {
+  manutencao: ["workPackages", "materials", "planningItems", "docagemItems", "portCallMeta", "portcallReqs", "reparoItens"],
+  tmmaster: ["tmDue", "tmHistory", "tmDueSnapshots", "tmFailures", "regObrig", "planosBordo"],
+  certificacoes: ["certificacoes"],
+  payments: ["payments", "serviceInvoices"],
+  costs: ["exchangeRate", "opCategories"],
+};
+const EDIT_TABS = [["manutencao", "Manutenção"], ["tmmaster", "TM Master"], ["certificacoes", "Certificações"], ["payments", "Pagamentos"], ["costs", "Custos"]];
+const chavesEditaveisU = (u) => [...new Set((Array.isArray(u && u.editTabs) ? u.editTabs : []).flatMap((t) => CHAVES_ABA[t] || []))];
 /* "Serviços" e "Planejamento" viraram a aba "Manutenção": quem tinha uma delas ganha Manutenção */
 const normTabs = (tabs) => (Array.isArray(tabs) ? [...new Set(tabs.map((k) => (k === "services" || k === "planejamento" ? "manutencao" : k)))] : tabs);
 const allowedTabsOf = (u) => {
@@ -1563,6 +1573,8 @@ export default function Root() {
   const currentUser = currentUserRaw ? (users.find((x) => x.id === currentUserRaw.id) || currentUserRaw) : null;
   const roMode = isViewerUser(currentUser);
   const noop = () => {};
+  const editSet = new Set(chavesEditaveisU(currentUser));
+  const podeK = (k) => !roMode || editSet.has(k);
 
   const [workPackages, setWorkPackages] = useState(INITIAL_WORK_PACKAGES);
   const [materials, setMaterials] = useState(INITIAL_MATERIALS);
@@ -1649,7 +1661,8 @@ export default function Root() {
   React.useEffect(() => {
     if (!loaded || !saveEnabled) return;
     const cargaMat = matReqs;
-    const cheio = () => (roMode ? { matReqs, matDeleted, tmBordo, bordoDeleted } : { workPackages, materials, payments, serviceInvoices, portCallMeta, opCategories, exchangeRate, planningItems, docagemItems, tmDue, tmHistory, tmDueSnapshots, tmFailures, tmBordo, portcallReqs, reparoItens, certificacoes, planosBordo, matReqs, matDeleted, bordoDeleted, regObrig: regObrig || undefined });
+    const cheio = () => { const T = { workPackages, materials, payments, serviceInvoices, portCallMeta, opCategories, exchangeRate, planningItems, docagemItems, tmDue, tmHistory, tmDueSnapshots, tmFailures, portcallReqs, reparoItens, certificacoes, planosBordo, regObrig: regObrig || undefined }; if (!roMode) return full(); const o = { matReqs, matDeleted, tmBordo, bordoDeleted }; chavesEditaveisU(currentUser).forEach((k) => { o[k] = T[k]; }); return o; };
+    const full = () => ({ workPackages, materials, payments, serviceInvoices, portCallMeta, opCategories, exchangeRate, planningItems, docagemItems, tmDue, tmHistory, tmDueSnapshots, tmFailures, tmBordo, portcallReqs, reparoItens, certificacoes, planosBordo, matReqs, matDeleted, bordoDeleted, regObrig: regObrig || undefined });
     /* primeira rodada após o carregamento: só memoriza o que já está no servidor (não reenvia tudo) */
     if (lastSentRef.current === null) { const f0 = cheio(); const b0 = {}; Object.keys(f0).forEach((k) => { b0[k] = JSON.stringify(f0[k] === undefined ? null : f0[k]); }); lastSentRef.current = b0; return; }
     const seq = ++seqSaveRef.current;
@@ -1692,7 +1705,7 @@ export default function Root() {
       }).catch((e) => { setSaveStatus("erro"); setAvisoSalvar(`Não foi possível salvar no servidor agora (${(e && e.message) || "sem conexão"}). Suas alterações ficam neste navegador e o portal tenta de novo sozinho.`); clearTimeout(retryRef.current); retryRef.current = setTimeout(() => setSaveRetry((n) => n + 1), 8000); });
     }, 700);
     return () => clearTimeout(t);
-  }, [loaded, saveEnabled, roMode, currentUserRaw?.id, workPackages, materials, payments, serviceInvoices, portCallMeta, opCategories, exchangeRate, planningItems, docagemItems, tmDue, tmHistory, tmDueSnapshots, tmFailures, tmBordo, portcallReqs, reparoItens, certificacoes, planosBordo, matReqs, matDeleted, bordoDeleted, regObrig, saveRetry]);
+  }, [loaded, saveEnabled, roMode, currentUserRaw?.id, JSON.stringify(currentUser?.editTabs || []), workPackages, materials, payments, serviceInvoices, portCallMeta, opCategories, exchangeRate, planningItems, docagemItems, tmDue, tmHistory, tmDueSnapshots, tmFailures, tmBordo, portcallReqs, reparoItens, certificacoes, planosBordo, matReqs, matDeleted, bordoDeleted, regObrig, saveRetry]);
 
   /* atualiza Materiais a cada 20 s com o que os outros departamentos salvaram */
   const salvarUsuariosAgora = React.useCallback(async () => {
@@ -1711,7 +1724,7 @@ export default function Root() {
       const v = await fetch("/api/usuarios", { cache: "no-store" }).then((x) => x.json()).catch(() => null);
       const lido = v && Array.isArray(v.users) ? v.users : null;
       if (!lido) throw new Error("o servidor não confirmou a gravação (server.js desatualizado no Render? troque também o server.js)");
-      if (lido.length !== users.length || JSON.stringify(lido.map((u) => [u.id, u.username, u.password, u.role, u.tabs, u.matDepts, u.bordoDepts])) !== JSON.stringify(users.map((u) => [u.id, u.username, u.password, u.role, u.tabs, u.matDepts, u.bordoDepts]))) {
+      if (lido.length !== users.length || JSON.stringify(lido.map((u) => [u.id, u.username, u.password, u.role, u.tabs, u.matDepts, u.bordoDepts, u.editTabs])) !== JSON.stringify(users.map((u) => [u.id, u.username, u.password, u.role, u.tabs, u.matDepts, u.bordoDepts, u.editTabs]))) {
         throw new Error(`o servidor tem ${lido.length} usuário(s), mas aqui há ${users.length}; a gravação não foi aceita`);
       }
       usersSalvos.current = json;
@@ -1780,23 +1793,23 @@ export default function Root() {
     <Genesis
       currentUser={currentUser}
       onLogout={() => setCurrentUser(null)}
-      readOnly={roMode}
+      readOnly={roMode} editTabs={roMode ? (currentUser?.editTabs || []) : null}
       users={users} setUsers={isAdminUser(currentUser) ? setUsers : noop} usersSave={usersSave} salvarUsuarios={salvarUsuariosAgora}
-      workPackages={workPackages} setWorkPackages={roMode ? noop : setWorkPackages}
-      materials={materials} setMaterials={roMode ? noop : setMaterials}
+      workPackages={workPackages} setWorkPackages={podeK("workPackages") ? setWorkPackages : noop}
+      materials={materials} setMaterials={podeK("materials") ? setMaterials : noop}
       matReqs={matReqs} setMatReqs={setMatReqs} setMatDeleted={setMatDeleted}
-      payments={payments} setPayments={roMode ? noop : setPayments}
-      serviceInvoices={serviceInvoices} setServiceInvoices={roMode ? noop : setServiceInvoices}
-      portCallMeta={portCallMeta} setPortCallMeta={roMode ? noop : setPortCallMeta}
-      opCategories={opCategories} setOpCategories={roMode ? noop : setOpCategories}
-      exchangeRate={exchangeRate} setExchangeRate={roMode ? noop : setExchangeRate}
-      planningItems={planningItems} setPlanningItems={roMode ? noop : setPlanningItems}
-      docagemItems={docagemItems} setDocagemItems={roMode ? noop : setDocagemItems}
-      tmDue={tmDue} setTmDue={roMode ? noop : setTmDue} tmHistory={tmHistory} setTmHistory={roMode ? noop : setTmHistory}
-      tmDueSnapshots={tmDueSnapshots} setTmDueSnapshots={roMode ? noop : setTmDueSnapshots}
-      tmFailures={tmFailures} setTmFailures={roMode ? noop : setTmFailures}
-      tmBordo={tmBordo} setTmBordo={setTmBordo} setBordoDeleted={setBordoDeleted} regObrig={regObrig} setRegObrig={roMode ? noop : setRegObrig}
-      portcallReqs={portcallReqs} setPortcallReqs={roMode ? noop : setPortcallReqs} reparoItens={reparoItens} setReparoItens={roMode ? noop : setReparoItens} certificacoes={certificacoes} setCertificacoes={roMode ? noop : setCertificacoes} planosBordo={planosBordo} setPlanosBordo={roMode ? noop : setPlanosBordo}
+      payments={payments} setPayments={podeK("payments") ? setPayments : noop}
+      serviceInvoices={serviceInvoices} setServiceInvoices={podeK("serviceInvoices") ? setServiceInvoices : noop}
+      portCallMeta={portCallMeta} setPortCallMeta={podeK("portCallMeta") ? setPortCallMeta : noop}
+      opCategories={opCategories} setOpCategories={podeK("opCategories") ? setOpCategories : noop}
+      exchangeRate={exchangeRate} setExchangeRate={podeK("exchangeRate") ? setExchangeRate : noop}
+      planningItems={planningItems} setPlanningItems={podeK("planningItems") ? setPlanningItems : noop}
+      docagemItems={docagemItems} setDocagemItems={podeK("docagemItems") ? setDocagemItems : noop}
+      tmDue={tmDue} setTmDue={podeK("tmDue") ? setTmDue : noop} tmHistory={tmHistory} setTmHistory={podeK("tmHistory") ? setTmHistory : noop}
+      tmDueSnapshots={tmDueSnapshots} setTmDueSnapshots={podeK("tmDueSnapshots") ? setTmDueSnapshots : noop}
+      tmFailures={tmFailures} setTmFailures={podeK("tmFailures") ? setTmFailures : noop}
+      tmBordo={tmBordo} setTmBordo={setTmBordo} setBordoDeleted={setBordoDeleted} regObrig={regObrig} setRegObrig={podeK("regObrig") ? setRegObrig : noop}
+      portcallReqs={portcallReqs} setPortcallReqs={podeK("portcallReqs") ? setPortcallReqs : noop} reparoItens={reparoItens} setReparoItens={podeK("reparoItens") ? setReparoItens : noop} certificacoes={certificacoes} setCertificacoes={podeK("certificacoes") ? setCertificacoes : noop} planosBordo={planosBordo} setPlanosBordo={podeK("planosBordo") ? setPlanosBordo : noop}
       loadError={loadError}
     />
       {false && avisoSalvar && (
@@ -1812,7 +1825,7 @@ export default function Root() {
 /* ============================================================
    MAIN APP
    ============================================================ */
-function Genesis({ currentUser, onLogout, readOnly, users, setUsers,
+function Genesis({ currentUser, onLogout, readOnly: readOnlyBase, editTabs, users, setUsers,
   usersSave, salvarUsuarios, workPackages, setWorkPackages, materials, setMaterials, matReqs, setMatReqs, setMatDeleted, payments, setPayments,
   serviceInvoices, setServiceInvoices, portCallMeta, setPortCallMeta,
   opCategories, setOpCategories, exchangeRate, setExchangeRate,
@@ -1822,6 +1835,7 @@ function Genesis({ currentUser, onLogout, readOnly, users, setUsers,
   const allowedTabs = allowedTabsOf(currentUser);
   const [tabState, setTab] = useState(allowedTabs[0]);
   const tab = tabState === "settings" ? (isAdmin ? "settings" : allowedTabs[0]) : (allowedTabs.includes(tabState) ? tabState : allowedTabs[0]);
+  const readOnly = !!readOnlyBase && !(Array.isArray(editTabs) && editTabs.includes(tab));
   const [newRowId, setNewRowId] = useState(null);
   /* usado sempre que uma linha nova é criada (novo serviço, novo material, novo registro de pagamento):
      guarda o id por alguns segundos pra a linha poder ser destacada e "scrollada" até a visão do usuário */
@@ -2977,7 +2991,7 @@ function Genesis({ currentUser, onLogout, readOnly, users, setUsers,
           ))}
         </div>
         {allowedTabs.includes("tmmaster") && <AlertaVencimentos itens={alertaItens} dias={alertaDias} setDias={setAlertaDias} incluirVencidos={alertaVencidos} setIncluirVencidos={setAlertaVencidos} onAbrir={abrirTmMaster} />}
-        {currentUser && <span style={{ fontSize: 12, whiteSpace: "nowrap", color: "var(--navbar-text)" }}>{currentUser.name}{readOnly ? " (somente leitura)" : ""}</span>}
+        {currentUser && <span style={{ fontSize: 12, whiteSpace: "nowrap", color: "var(--navbar-text)" }}>{currentUser.name}{readOnlyBase ? (Array.isArray(editTabs) && editTabs.length ? " (edição parcial)" : " (somente leitura)") : ""}</span>}
         {onLogout && <div className="g-logout" onClick={onLogout}><LogOut size={14} />Sair</div>}
       </div>
 
@@ -11175,6 +11189,19 @@ function SettingsView({ currentUser, users, setUsers, usersSave, salvarUsuarios 
                         ))}
                       </div>
                     )}
+                    {!adm && u.role === "viewer" && (
+                      <div style={{ marginTop: 8, paddingTop: 6, borderTop: "1px dashed var(--border)" }} title="Abas em que este Visualizador também pode editar (além de Materiais e Registro de Bordo por departamento).">
+                        <div style={{ fontSize: 11, fontWeight: 700, marginBottom: 2 }}>Pode editar:</div>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 12px" }}>
+                          {EDIT_TABS.map(([k, l]) => (
+                            <label key={k} style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, cursor: "pointer" }}>
+                              <input type="checkbox" checked={(u.editTabs || []).includes(k)} onChange={(e) => { const at = u.editTabs || []; updUser(i, "editTabs", e.target.checked ? [...at, k] : at.filter((x) => x !== k)); if (e.target.checked && !tabs.includes(k)) toggleTab(i, k); }} />{l}
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {!adm && u.role !== "viewer" && <div className="g-muted" style={{ fontSize: 11, marginTop: 6 }}>Editor: edita todas as abas liberadas.</div>}
                   </td>
                   <td>{!adm && <span className="g-btn ghost danger" onClick={() => remUser(i)}><Trash2 size={13} /></span>}</td>
                 </tr>
