@@ -80,6 +80,7 @@ export const CHAVES_ABA = {
   tmmaster: ["tmDue", "tmHistory", "tmDueSnapshots", "tmFailures", "regObrig", "planosBordo"],
   certificacoes: ["certificacoes"],
   estoque: ["estoqueBordo"],
+  cobranca: ["cobrancaSemanal"],
   payments: ["payments", "serviceInvoices"],
   costs: ["exchangeRate", "opCategories", "materials"],
 };
