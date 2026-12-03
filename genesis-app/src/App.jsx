@@ -938,7 +938,7 @@ const ETextArea = ({ value, onChange, rows = 2 }) => {
       className="g-edit-wrap"
       rows={rows}
       value={value || ""}
-      onChange={(e) => { autoSize(e.target); onChange(e.target.value); }}
+      onChange={(e) => { agendarAjusteTA(e.target); onChange(e.target.value); }}
       style={{ overflow: "hidden", resize: "none" }}
     />
   );
