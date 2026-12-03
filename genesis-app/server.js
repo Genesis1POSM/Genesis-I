@@ -1,7 +1,7 @@
 import express from "express";
 import path from "path";
 import { fileURLToPath } from "url";
-import { acharUsuario, mesclarMateriais, mesclarBordo, canonMat, chavesEditaveis } from "./matmerge.js";
+import { acharUsuario, mesclarMateriais, mesclarBordo, canonMat, chavesEditaveis, chavesBloqueadas } from "./matmerge.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -173,6 +173,9 @@ async function salvarEstado(req, res) {
       if (u0 && u0.role === "viewer" && !(u0.admin === true || (u0.admin === undefined && String(u0.username || "").toLowerCase() === "lethicia"))) {
         const liberadas = ["matReqs", "matDeleted", "tmBordo", "bordoDeleted", ...chavesEditaveis(u0)];
         for (const k of Object.keys(data)) if (!liberadas.includes(k)) delete data[k];
+      } else if (u0 && !ehAdm0) {
+        const bloq = chavesBloqueadas(u0);
+        for (const k of Object.keys(data)) if (bloq.includes(k)) delete data[k];
       }
     }
     if (Array.isArray(data.matReqs)) {
