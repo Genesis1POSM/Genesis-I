@@ -79,6 +79,7 @@ export const CHAVES_ABA = {
   manutencao: ["workPackages", "materials", "planningItems", "docagemItems", "portCallMeta", "portcallReqs", "reparoItens"],
   tmmaster: ["tmDue", "tmHistory", "tmDueSnapshots", "tmFailures", "regObrig", "planosBordo"],
   certificacoes: ["certificacoes"],
+  estoque: ["estoqueBordo"],
   payments: ["payments", "serviceInvoices"],
   costs: ["exchangeRate", "opCategories", "materials"],
 };
