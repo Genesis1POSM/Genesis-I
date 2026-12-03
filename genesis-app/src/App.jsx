@@ -1191,6 +1191,7 @@ const PERM_TABS = [
   { key: "manutencao", label: "Manutenção" },
   { key: "tmmaster", label: "TM Master" },
   { key: "certificacoes", label: "Certificações" },
+  { key: "estoque", label: "Estoque de Bordo" },
   { key: "materials", label: "Materiais" },
   { key: "payments", label: "Pagamentos" },
   { key: "costs", label: "Custos" },
@@ -1202,10 +1203,11 @@ const CHAVES_ABA = {
   manutencao: ["workPackages", "materials", "planningItems", "docagemItems", "portCallMeta", "portcallReqs", "reparoItens"],
   tmmaster: ["tmDue", "tmHistory", "tmDueSnapshots", "tmFailures", "regObrig", "planosBordo"],
   certificacoes: ["certificacoes"],
+  estoque: ["estoqueBordo"],
   payments: ["payments", "serviceInvoices"],
   costs: ["exchangeRate", "opCategories", "materials"],
 };
-const EDIT_TABS = [["materials", "Materiais (todos os departamentos)"], ["manutencao", "Manutenção"], ["tmmaster", "TM Master"], ["certificacoes", "Certificações"], ["payments", "Pagamentos"], ["costs", "Custos"]];
+const EDIT_TABS = [["materials", "Materiais (todos os departamentos)"], ["manutencao", "Manutenção"], ["tmmaster", "TM Master"], ["certificacoes", "Certificações"], ["estoque", "Estoque de Bordo"], ["payments", "Pagamentos"], ["costs", "Custos"]];
 const chavesEditaveisU = (u) => [...new Set((Array.isArray(u && u.editTabs) ? u.editTabs : []).flatMap((t) => CHAVES_ABA[t] || []))];
 /* "Serviços" e "Planejamento" viraram a aba "Manutenção": quem tinha uma delas ganha Manutenção */
 const normTabs = (tabs) => (Array.isArray(tabs) ? [...new Set(tabs.map((k) => (k === "services" || k === "planejamento" ? "manutencao" : k)))] : tabs);
@@ -1600,6 +1602,7 @@ export default function Root() {
   const [portcallReqs, setPortcallReqs] = useState([]);
   const [reparoItens, setReparoItens] = useState([]);
   const [certificacoes, setCertificacoes] = useState([]);
+  const [estoqueBordo, setEstoqueBordo] = useState({ itens: [], crit: {}, cobr: {} });
   const [planosBordo, setPlanosBordo] = useState([]);
 
   /* carrega o estado salvo assim que o site abre — igual para qualquer usuário que entrar.
@@ -1642,6 +1645,7 @@ export default function Root() {
           if (Array.isArray(d.portcallReqs)) setPortcallReqs(d.portcallReqs);
           if (Array.isArray(d.reparoItens)) setReparoItens(d.reparoItens);
           if (Array.isArray(d.certificacoes)) setCertificacoes(d.certificacoes);
+          if (d.estoqueBordo && Array.isArray(d.estoqueBordo.itens)) setEstoqueBordo(d.estoqueBordo);
           if (Array.isArray(d.planosBordo)) setPlanosBordo(d.planosBordo);
           if (d.tmFailures) setTmFailures({ ...INITIAL_TM_FAILURES, ...d.tmFailures });
         }
@@ -1664,8 +1668,8 @@ export default function Root() {
   React.useEffect(() => {
     if (!loaded || !saveEnabled) return;
     const cargaMat = matReqs;
-    const cheio = () => { const T = { workPackages, materials, payments, serviceInvoices, portCallMeta, opCategories, exchangeRate, planningItems, docagemItems, tmDue, tmHistory, tmDueSnapshots, tmFailures, portcallReqs, reparoItens, certificacoes, planosBordo, regObrig: regObrig || undefined }; if (!roMode) return full(); const o = { matReqs, matDeleted, tmBordo, bordoDeleted }; chavesEditaveisU(currentUser).forEach((k) => { o[k] = T[k]; }); return o; };
-    const full = () => ({ workPackages, materials, payments, serviceInvoices, portCallMeta, opCategories, exchangeRate, planningItems, docagemItems, tmDue, tmHistory, tmDueSnapshots, tmFailures, tmBordo, portcallReqs, reparoItens, certificacoes, planosBordo, matReqs, matDeleted, bordoDeleted, regObrig: regObrig || undefined });
+    const cheio = () => { const T = { workPackages, materials, payments, serviceInvoices, portCallMeta, opCategories, exchangeRate, planningItems, docagemItems, tmDue, tmHistory, tmDueSnapshots, tmFailures, portcallReqs, reparoItens, certificacoes, estoqueBordo, planosBordo, regObrig: regObrig || undefined }; if (!roMode) return full(); const o = { matReqs, matDeleted, tmBordo, bordoDeleted }; chavesEditaveisU(currentUser).forEach((k) => { o[k] = T[k]; }); return o; };
+    const full = () => ({ workPackages, materials, payments, serviceInvoices, portCallMeta, opCategories, exchangeRate, planningItems, docagemItems, tmDue, tmHistory, tmDueSnapshots, tmFailures, tmBordo, portcallReqs, reparoItens, certificacoes, estoqueBordo, planosBordo, matReqs, matDeleted, bordoDeleted, regObrig: regObrig || undefined });
     /* primeira rodada após o carregamento: só memoriza o que já está no servidor (não reenvia tudo) */
     if (lastSentRef.current === null) { const f0 = cheio(); const b0 = {}; Object.keys(f0).forEach((k) => { b0[k] = JSON.stringify(f0[k] === undefined ? null : f0[k]); }); lastSentRef.current = b0; return; }
     const seq = ++seqSaveRef.current;
@@ -1708,7 +1712,7 @@ export default function Root() {
       }).catch((e) => { setSaveStatus("erro"); setAvisoSalvar(`Não foi possível salvar no servidor agora (${(e && e.message) || "sem conexão"}). Suas alterações ficam neste navegador e o portal tenta de novo sozinho.`); clearTimeout(retryRef.current); retryRef.current = setTimeout(() => setSaveRetry((n) => n + 1), 8000); });
     }, 700);
     return () => clearTimeout(t);
-  }, [loaded, saveEnabled, roMode, currentUserRaw?.id, JSON.stringify(currentUser?.editTabs || []), workPackages, materials, payments, serviceInvoices, portCallMeta, opCategories, exchangeRate, planningItems, docagemItems, tmDue, tmHistory, tmDueSnapshots, tmFailures, tmBordo, portcallReqs, reparoItens, certificacoes, planosBordo, matReqs, matDeleted, bordoDeleted, regObrig, saveRetry]);
+  }, [loaded, saveEnabled, roMode, currentUserRaw?.id, JSON.stringify(currentUser?.editTabs || []), workPackages, materials, payments, serviceInvoices, portCallMeta, opCategories, exchangeRate, planningItems, docagemItems, tmDue, tmHistory, tmDueSnapshots, tmFailures, tmBordo, portcallReqs, reparoItens, certificacoes, estoqueBordo, planosBordo, matReqs, matDeleted, bordoDeleted, regObrig, saveRetry]);
 
   /* atualiza Materiais a cada 20 s com o que os outros departamentos salvaram */
   const salvarUsuariosAgora = React.useCallback(async () => {
@@ -1812,7 +1816,7 @@ export default function Root() {
       tmDueSnapshots={tmDueSnapshots} setTmDueSnapshots={podeK("tmDueSnapshots") ? setTmDueSnapshots : noop}
       tmFailures={tmFailures} setTmFailures={podeK("tmFailures") ? setTmFailures : noop}
       tmBordo={tmBordo} setTmBordo={setTmBordo} setBordoDeleted={setBordoDeleted} regObrig={regObrig} setRegObrig={podeK("regObrig") ? setRegObrig : noop}
-      portcallReqs={portcallReqs} setPortcallReqs={podeK("portcallReqs") ? setPortcallReqs : noop} reparoItens={reparoItens} setReparoItens={podeK("reparoItens") ? setReparoItens : noop} certificacoes={certificacoes} setCertificacoes={podeK("certificacoes") ? setCertificacoes : noop} planosBordo={planosBordo} setPlanosBordo={podeK("planosBordo") ? setPlanosBordo : noop}
+      portcallReqs={portcallReqs} setPortcallReqs={podeK("portcallReqs") ? setPortcallReqs : noop} reparoItens={reparoItens} setReparoItens={podeK("reparoItens") ? setReparoItens : noop} certificacoes={certificacoes} setCertificacoes={podeK("certificacoes") ? setCertificacoes : noop} estoqueBordo={estoqueBordo} setEstoqueBordo={podeK("estoqueBordo") ? setEstoqueBordo : noop} planosBordo={planosBordo} setPlanosBordo={podeK("planosBordo") ? setPlanosBordo : noop}
       loadError={loadError}
     />
       {false && avisoSalvar && (
@@ -1833,7 +1837,7 @@ function Genesis({ currentUser, onLogout, readOnly: readOnlyBase, editTabs, user
   serviceInvoices, setServiceInvoices, portCallMeta, setPortCallMeta,
   opCategories, setOpCategories, exchangeRate, setExchangeRate,
   planningItems, setPlanningItems, docagemItems, setDocagemItems,
-  tmDue, setTmDue, tmHistory, setTmHistory, tmDueSnapshots, setTmDueSnapshots, tmFailures, setTmFailures, tmBordo, setTmBordo, setBordoDeleted, regObrig, setRegObrig, portcallReqs, setPortcallReqs, reparoItens, setReparoItens, certificacoes, setCertificacoes, planosBordo, setPlanosBordo, loadError }) {
+  tmDue, setTmDue, tmHistory, setTmHistory, tmDueSnapshots, setTmDueSnapshots, tmFailures, setTmFailures, tmBordo, setTmBordo, setBordoDeleted, regObrig, setRegObrig, portcallReqs, setPortcallReqs, reparoItens, setReparoItens, certificacoes, setCertificacoes, estoqueBordo, setEstoqueBordo, planosBordo, setPlanosBordo, loadError }) {
   const isAdmin = isAdminUser(currentUser);
   const allowedTabs = allowedTabsOf(currentUser);
   const [tabState, setTab] = useState(allowedTabs[0]);
@@ -2966,6 +2970,7 @@ function Genesis({ currentUser, onLogout, readOnly: readOnlyBase, editTabs, user
     { key: "manutencao", label: "Manutenção", icon: Wrench },
     { key: "tmmaster", label: "TM Master", icon: Gauge },
     { key: "certificacoes", label: "Certificações", icon: ClipboardList },
+    { key: "estoque", label: "Estoque de Bordo", icon: Package },
     { key: "materials", label: "Materiais", icon: Package },
     { key: "payments", label: "Pagamentos", icon: Wallet },
     { key: "costs", label: "Custos", icon: Calculator },
@@ -3070,7 +3075,7 @@ function Genesis({ currentUser, onLogout, readOnly: readOnlyBase, editTabs, user
         </div>
         <div className="g-flex" style={{ gap: 8, flexWrap: "wrap" }}>
           <input ref={fileInputRef} type="file" accept=".xlsx,.xls" style={{ display: "none" }} onChange={handleImportFile} />
-          {tab !== "tmmaster" && tab !== "certificacoes" && tab !== "materials" && !(tab === "manutencao" && manSub !== "services") && <button className="g-btn g-edit-only" onClick={handleImportClick} title="Importar planilha (.xlsx) — reconhece abas Servicos, Materiais, Pagamentos, StatusPagamentos e Alocacoes"><Upload size={14} />Importar</button>}
+          {tab !== "tmmaster" && tab !== "certificacoes" && tab !== "estoque" && tab !== "materials" && !(tab === "manutencao" && manSub !== "services") && <button className="g-btn g-edit-only" onClick={handleImportClick} title="Importar planilha (.xlsx) — reconhece abas Servicos, Materiais, Pagamentos, StatusPagamentos e Alocacoes"><Upload size={14} />Importar</button>}
           {tab !== "materials" && <button className="g-btn" onClick={() => exportXlsxFn && exportXlsxFn()} disabled={!exportXlsxFn} style={{ opacity: exportXlsxFn ? 1 : 0.5 }} title="Exportar em planilha (.xlsx) o conteúdo desta página, já filtrado"><Download size={14} />Exportar planilha</button>}
           {tab !== "materials" && <button className="g-btn" onClick={() => reportFn && reportFn()} disabled={!reportFn}
             title="Exportar relatório em PDF, com o conteúdo exato da página aberta"><FileText size={14} />Exportar relatório</button>}
@@ -3152,6 +3157,10 @@ function Genesis({ currentUser, onLogout, readOnly: readOnlyBase, editTabs, user
             docagemItems={docagemItems} updDocagem={updDocagem} remDocagem={remDocagem} addDocagemItem={addDocagemItem}
             handleImportDocagem={handleImportDocagem} planosBordo={planosBordo} setPlanosBordo={setPlanosBordo} planSubTab={planSubTab} setPlanSubTab={setPlanSubTab} setPlanningItems={setPlanningItems} setDocagemItems={setDocagemItems}
             newRowId={newRowId} handleImportPlanejamento={handleImportPlanejamento} />
+        )}
+
+        {tab === "estoque" && (
+          <EstoqueBordoView estoqueBordo={estoqueBordo} setEstoqueBordo={setEstoqueBordo} matReqs={matReqs} setMatReqs={setMatReqs} currentUser={currentUser} readOnly={readOnly} setExportXlsxFn={setExportXlsxFn} setReportFn={setReportFn} />
         )}
 
         {tab === "certificacoes" && (
@@ -4119,6 +4128,215 @@ function PortcallRequestView({ portcallReqs, setPortcallReqs, planningItems, tmD
           </div>
         </>
       )}
+    </>
+  );
+}
+
+/* ============================================================
+   ESTOQUE DE BORDO — estoque mínimo, itens críticos e cobrança de requisições
+   ============================================================ */
+const EST_CRIT_CATS = ["Critical Spare Part", "Essential Spare Part"];
+const estNorm = (v) => String(v ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+const estSap = (it) => { const m = String(`${it.mt || ""} ${it.pn || ""}`).match(/SAP\s*[:\-]?\s*(\d{5,})/i); return m ? m[1] : ""; };
+const reqFechada = (m) => m.statusProcesso === "Fechado" || ["Recebido", "Entregue a bordo", "Recusado", "Devolvido"].includes(m.status);
+function EstoqueBordoView({ estoqueBordo, setEstoqueBordo, matReqs, setMatReqs, currentUser, readOnly, setExportXlsxFn, setReportFn }) {
+  const E = estoqueBordo && Array.isArray(estoqueBordo.itens) ? estoqueBordo : { itens: [], crit: {}, cobr: {} };
+  const hoje = todayISO();
+  const [f, setF] = useState({ busca: "", cat: "Críticos", sit: "Abaixo do mínimo", req: "Todas", local: "Todos" });
+  const [prazo, setPrazo] = useState(15);
+  const [msg, setMsg] = useState("");
+  const [pag, setPag] = useState(0);
+  const PAG = 150;
+  const diasDe = (d) => (isIsoD(String(d || "").slice(0, 10)) ? Math.floor((new Date(hoje + "T00:00:00") - new Date(String(d).slice(0, 10) + "T00:00:00")) / 86400000) : null);
+  const ehCrit = (it) => (E.crit && E.crit[it.k] !== undefined ? !!E.crit[it.k] : EST_CRIT_CATS.includes(it.cat));
+  /* requisições abertas de Materiais ligadas ao item (SAP igual, ou mesma descrição) */
+  const indiceReq = useMemo(() => {
+    const porSap = new Map(), porNome = new Map();
+    (matReqs || []).filter((m) => !reqFechada(m)).forEach((m) => {
+      const s = String(m.sap || "").toLowerCase().replace(/[^a-z0-9]/g, ""); if (s.length >= 3) { if (!porSap.has(s)) porSap.set(s, []); porSap.get(s).push(m); }
+      else { const n = estNorm(m.descricao); if (n) { if (!porNome.has(n)) porNome.set(n, []); porNome.get(n).push(m); } }
+    });
+    return { porSap, porNome };
+  }, [matReqs]);
+  const linhas = useMemo(() => E.itens.map((it) => {
+    const falta = (it.min || 0) - (it.est || 0);
+    const sit = (it.est || 0) <= 0 && (it.min || 0) > 0 ? "Zerado" : falta > 0 ? "Abaixo do mínimo" : falta === 0 && (it.min || 0) > 0 ? "No mínimo" : "OK";
+    const s = estSap(it); const rs = new Map();
+    [s, String(it.pn || "")].map((x) => x.toLowerCase().replace(/[^a-z0-9]/g, "")).filter((x) => x.length >= 3).forEach((x) => (indiceReq.porSap.get(x) || []).forEach((m) => rs.set(m.id, m)));
+    (indiceReq.porNome.get(estNorm(it.n)) || []).forEach((m) => rs.set(m.id, m));
+    const reqs = [...rs.values()].map((m) => ({ ...m, _d: diasDe(m.dataSolicitacao) })).sort((a, b) => (b._d ?? -1) - (a._d ?? -1));
+    const cobertura = (it.est || 0) + (it.ped || 0);
+    const semReq = falta > 0 && !reqs.length && (it.ped || 0) <= 0;
+    return { ...it, crit: ehCrit(it), falta, sit, reqs, semReq, descoberto: falta > 0 && cobertura < (it.min || 0) && !reqs.length };
+  }), [E.itens, E.crit, indiceReq]);
+  const locais = useMemo(() => ["Todos", ...[...new Set(E.itens.map((i) => String(i.loc || "—").split("/")[0].trim() || "—"))].sort()], [E.itens]);
+  const vis = useMemo(() => {
+    const b = f.busca.trim().toLowerCase();
+    const r = linhas.filter((l) => (f.cat === "Todos" || (f.cat === "Críticos" ? l.crit : !l.crit)) && (f.sit === "Todas" || (f.sit === "Abaixo do mínimo" ? (l.sit === "Abaixo do mínimo" || l.sit === "Zerado") : l.sit === f.sit))
+      && (f.req === "Todas" || (f.req === "Sem requisição" ? l.semReq : f.req === "Com requisição" ? l.reqs.length > 0 : l.reqs.some((m) => (m._d ?? 0) >= prazo)))
+      && (f.local === "Todos" || String(l.loc || "—").split("/")[0].trim() === f.local)
+      && (!b || `${l.n} ${l.pn} ${l.mk} ${l.loc} ${l.mt}`.toLowerCase().includes(b)));
+    return r.sort((a, b2) => (b2.crit - a.crit) || (b2.falta - a.falta) || String(a.n).localeCompare(String(b2.n)));
+  }, [linhas, f, prazo]);
+  useEffect(() => setPag(0), [f]);
+  const mon = linhas.filter((l) => (l.min || 0) > 0 || l.crit);
+  const abaixo = mon.filter((l) => l.falta > 0);
+  const kpi = { mon: mon.length, critAb: abaixo.filter((l) => l.crit).length, ab: abaixo.length, semReq: abaixo.filter((l) => l.semReq).length, atras: linhas.reduce((t, l) => t + l.reqs.filter((m) => (m._d ?? 0) >= prazo).length, 0) };
+  const setE = (fn) => setEstoqueBordo((cur) => { const c = cur && Array.isArray(cur.itens) ? cur : { itens: [], crit: {}, cobr: {} }; return fn(c); });
+
+  /* ---------- importação do relatório de estoque (TM Master) ---------- */
+  const importar = (file) => {
+    if (!file) return;
+    const rd = new FileReader();
+    rd.onload = (evt) => {
+      try {
+        const wb = XLSX.read(evt.target.result, { type: "array" });
+        const m = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: "", raw: true });
+        const cab = m[0].map((c) => String(c).trim().toLowerCase());
+        const ix = (...nomes) => cab.findIndex((c) => nomes.includes(c));
+        const c = { n: ix("name"), est: ix("in stock"), min: ix("min qty"), max: ix("max qty"), ped: ix("onorder"), loc: ix("default location"), pn: ix("maker's part no"), mt: ix("makerstype"), mk: ix("maker"), cat: ix("item category"), um: ix("uom"), c26: ix("consumption 2026"), c25: ix("consumption 2025"), c24: ix("consumption 2024"), tm: ix("tm item no."), rev: ix("review minmax") };
+        if (c.n < 0 || c.est < 0) throw new Error("cab");
+        const num = (v) => { const x = Number(String(v).replace(",", ".")); return Number.isFinite(x) ? x : 0; };
+        const txt = (v) => String(v ?? "").trim();
+        const itens = [];
+        m.slice(1).forEach((r) => {
+          const n = txt(r[c.n]); if (!n) return;
+          const it = { n, est: num(r[c.est]), min: c.min >= 0 ? num(r[c.min]) : 0, max: c.max >= 0 ? num(r[c.max]) : 0, ped: c.ped >= 0 ? num(r[c.ped]) : 0, loc: c.loc >= 0 ? txt(r[c.loc]) : "", pn: c.pn >= 0 ? txt(r[c.pn]) : "", mt: c.mt >= 0 ? txt(r[c.mt]) : "", mk: c.mk >= 0 ? txt(r[c.mk]) : "", cat: c.cat >= 0 ? txt(r[c.cat]) : "", um: c.um >= 0 ? txt(r[c.um]) : "", c26: c.c26 >= 0 ? num(r[c.c26]) : 0, c24: (c.c25 >= 0 ? num(r[c.c25]) : 0) + (c.c24 >= 0 ? num(r[c.c24]) : 0), tm: c.tm >= 0 ? txt(r[c.tm]) : "" };
+          /* guarda só o que interessa ao controle: com mínimo definido, crítico/essencial ou já pedido */
+          if (!(it.min > 0 || EST_CRIT_CATS.includes(it.cat) || it.ped > 0)) return;
+          it.k = estNorm(`${it.n} ${it.pn} ${it.loc}`).slice(0, 120);
+          itens.push(it);
+        });
+        const vistos = new Map(); itens.forEach((it) => { let k = it.k, i = 2; while (vistos.has(k)) k = it.k + "#" + i++; it.k = k; vistos.set(k, 1); });
+        setE((cur) => ({ ...cur, itens, importadoEm: new Date().toISOString(), arquivo: file.name, totalLinhas: m.length - 1 }));
+        setMsg(`Estoque importado: ${itens.length} itens monitorados (de ${m.length - 1} linhas — itens sem mínimo, não críticos e sem pedido não são guardados).`);
+      } catch (e) { setMsg("Não consegui ler o arquivo. Use o relatório de estoque exportado do TM Master (colunas Name, In Stock, Min Qty…)."); }
+      setTimeout(() => setMsg(""), 9000);
+    };
+    rd.readAsArrayBuffer(file);
+  };
+  const alternarCrit = (l) => setE((c) => ({ ...c, crit: { ...(c.crit || {}), [l.k]: !l.crit } }));
+  const dept = () => { const ds = deptsDoUsuario(currentUser); return isAdminUser(currentUser) || !ds.length ? "Almoxarifado" : ds[0]; };
+  const criarReq = (l) => {
+    const qtd = Math.max(1, (l.max > l.min ? l.max : l.min) - (l.est || 0) - (l.ped || 0));
+    const r = { id: uid("MAT"), departamento: dept(), tmMaster: l.tm || "", priority: l.crit ? "Sobressalente crítico" : "Média", sap: estSap(l) || l.pn || "", descricao: l.n, quantidade: qtd, justificativa: `Reposição de estoque mínimo de bordo (estoque ${l.est}, mínimo ${l.min}${l.max ? `, máximo ${l.max}` : ""}).`, status: "Em Processo de Compras", statusProcesso: "Aberto", oe: "", dataSolicitacao: hoje, reserva: "", rc: "", po: "", linhaPo: "", valor: "", eta: "", dataRecebimento: "", obs: l.loc ? `Local: ${l.loc}` : "", upd: Date.now() };
+    setMatReqs((rows) => [r, ...rows]);
+    setMsg(`Requisição criada em Materiais (${r.departamento}): ${l.n} — qtd ${qtd}. Complete os dados lá.`); setTimeout(() => setMsg(""), 7000);
+  };
+  const cobrar = (m) => {
+    const obs = window.prompt(`Cobrança da requisição "${m.descricao}" (PO ${m.po || "—"}, status ${m.status}).\\nObservação (opcional):`, "");
+    if (obs === null) return;
+    setE((c) => ({ ...c, cobr: { ...(c.cobr || {}), [m.id]: [...((c.cobr || {})[m.id] || []), { data: hoje, por: currentUser?.name || "", obs: obs.trim() }] } }));
+  };
+  /* e-mail único de cobrança: (1) abaixo do mínimo sem requisição em Materiais; (2) com requisição aberta há muito tempo */
+  const [inclNaoCrit, setInclNaoCrit] = useState(false);
+  const [emailEdit, setEmailEdit] = useState(null);
+  const sugQtd = (l) => Math.max(1, (l.max > l.min ? l.max : l.min) - (l.est || 0) - (l.ped || 0));
+  const alvo = useMemo(() => linhas.filter((l) => l.falta > 0 && (l.crit || inclNaoCrit)).sort((a, b) => (b.crit - a.crit) || (b.falta - a.falta)), [linhas, inclNaoCrit]);
+  const emailSem = useMemo(() => alvo.filter((l) => l.semReq), [alvo]);
+  const emailAtraso = useMemo(() => alvo.filter((l) => l.reqs.length && l.reqs.every((r) => (r._d ?? 0) >= prazo)), [alvo, prazo]);
+  const emailAndando = alvo.filter((l) => l.reqs.length && !l.reqs.every((r) => (r._d ?? 0) >= prazo)).length;
+  const gerado = useMemo(() => {
+    if (!emailSem.length && !emailAtraso.length) return "";
+    const L = (l) => `${l.n}${l.crit ? " [CRÍTICO]" : ""} | Part No ${l.pn || "—"}${estSap(l) ? ` / SAP ${estSap(l)}` : ""} | ${l.loc || "—"} | estoque ${l.est} / mín ${l.min}`;
+    let t = "Prezados,\n\nsegue o controle de estoque mínimo de bordo cruzado com as requisições de Materiais.\n";
+    if (emailSem.length) t += `\n1) SEM REQUISIÇÃO — itens abaixo do mínimo. Favor criar a requisição (informar Part No/SAP e quantidade) ou justificar:\n` + emailSem.slice(0, 60).map((l, i) => `${i + 1}. ${L(l)} | sugestão: ${sugQtd(l)} ${l.um || ""}`).join("\n") + (emailSem.length > 60 ? `\n… e mais ${emailSem.length - 60} item(ns) (ver o Genesis).` : "") + "\n";
+    if (emailAtraso.length) t += `\n${emailSem.length ? "2" : "1"}) REQUISIÇÃO EM ABERTO HÁ ${prazo}+ DIAS — favor informar previsão de entrega:\n` + emailAtraso.slice(0, 60).map((l, i) => { const r = l.reqs[0]; return `${i + 1}. ${L(l)} | requisição de ${r.dataSolicitacao ? fmtDataCompleta(String(r.dataSolicitacao).slice(0, 10)) : "—"} (${r._d ?? "?"} dias) | ${r.status}${r.po ? ` | PO ${r.po}` : ""}${r.rc ? ` | RC ${r.rc}` : ""} | qtd ${r.quantidade}`; }).join("\n") + (emailAtraso.length > 60 ? `\n… e mais ${emailAtraso.length - 60} item(ns).` : "") + "\n";
+    return t + "\nObrigado.";
+  }, [emailSem, emailAtraso, prazo]);
+  const emailTxt = emailEdit !== null ? emailEdit : gerado;
+  const copiarEmail = async () => { try { await navigator.clipboard.writeText(emailTxt); setMsg("Texto copiado."); } catch { setMsg("Não foi possível copiar."); } setTimeout(() => setMsg(""), 4000); };
+  const emailCobrar = () => { window.location.href = `mailto:?subject=${encodeURIComponent("Estoque mínimo de bordo — cobrança de requisições")}&body=${encodeURIComponent(emailTxt)}`; };
+  const registrarCobrancaEmail = () => {
+    setE((c) => { const cobr = { ...(c.cobr || {}) }; [...emailSem, ...emailAtraso].forEach((l) => { cobr["B:" + l.k] = [...(cobr["B:" + l.k] || []), { data: hoje, por: currentUser?.name || "", obs: "e-mail de cobrança" }]; }); return { ...c, cobr }; });
+    setMsg(`Cobrança registrada em ${emailSem.length + emailAtraso.length} item(ns).`); setTimeout(() => setMsg(""), 5000);
+  };
+  const ultCob = (l) => { const a = (E.cobr || {})["B:" + l.k] || []; return a.length ? a[a.length - 1] : null; };
+  React.useEffect(() => {
+    if (!setExportXlsxFn) return;
+    setExportXlsxFn(() => () => {
+      const wb = XLSX.utils.book_new();
+      const lin = vis.map((l) => ({ Item: l.n, "Part No": l.pn, SAP: estSap(l), Local: l.loc, Categoria: l.cat, Crítico: l.crit ? "Sim" : "Não", Estoque: l.est, Mínimo: l.min, Máximo: l.max, "Em pedido (TM)": l.ped, Falta: Math.max(0, l.falta), Situação: l.sit, "Requisições abertas": l.reqs.map((r) => `${r.status} (${r._d ?? "?"} d${r.po ? `, PO ${r.po}` : ""})`).join(" | "), "Sem requisição": l.semReq ? "Sim" : "" }));
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(lin.length ? lin : [{ "—": "Sem itens" }]), "Estoque");
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([...emailSem.map((l) => ({ Cobrança: "Sem requisição — criar", Item: l.n, "Part No": l.pn, Local: l.loc, Estoque: l.est, Mínimo: l.min, Sugestão: sugQtd(l) })), ...emailAtraso.map((l) => ({ Cobrança: `Requisição em atraso (${l.reqs[0]._d} d)`, Item: l.n, "Part No": l.pn, Local: l.loc, Estoque: l.est, Mínimo: l.min, Sugestão: l.reqs[0].status }))]), "Cobrança");
+      XLSX.writeFile(wb, `genesis-estoque-bordo-${hoje}.xlsx`);
+    });
+    if (setReportFn) setReportFn(null);
+  }, [vis, emailSem, emailAtraso]);
+  const corSit = { "Zerado": "var(--crit)", "Abaixo do mínimo": "var(--warn)", "No mínimo": "#C9A227", "OK": "var(--ok)" };
+  const sel = { padding: "4px 6px", border: "1px solid var(--border)", borderRadius: 4, fontSize: 12, background: "var(--panel, #fff)", color: "var(--text)" };
+  const paginas = Math.max(1, Math.ceil(vis.length / PAG));
+  const pagAt = Math.min(pag, paginas - 1);
+  return (
+    <>
+      <div className="g-kpi-row" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))" }}>
+        {bigKpi("Itens monitorados", kpi.mon, "var(--teal)", Package)}
+        {bigKpi("Críticos abaixo do mínimo", kpi.critAb, kpi.critAb ? "var(--crit)" : "var(--ok)", AlertTriangle)}
+        {bigKpi("Abaixo do mínimo (todos)", kpi.ab, kpi.ab ? "var(--warn)" : "var(--ok)", AlertTriangle)}
+        {bigKpi("Sem requisição nem pedido", kpi.semReq, kpi.semReq ? "var(--crit)" : "var(--ok)", AlertTriangle)}
+        {bigKpi(`Requisições ≥ ${prazo} dias`, kpi.atras, kpi.atras ? "var(--warn)" : "var(--ok)", Clock)}
+      </div>
+      {!readOnly && <div className="g-panel" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 12.5, maxWidth: 780 }}>Importe o relatório de <b>estoque do TM Master</b> (Stock). O sistema guarda os itens com <b>mínimo definido</b>, os <b>críticos/essenciais</b> (coluna Item Category) e os já pedidos, compara estoque × mínimo e cruza com as requisições da aba Materiais (pelo SAP/Part No digitado no campo SAP da requisição, ou pela descrição quando o SAP está vazio). Pode marcar/desmarcar um item como crítico manualmente.{E.importadoEm && <> <b>Última importação:</b> {new Date(E.importadoEm).toLocaleString("pt-BR")} ({E.arquivo}).</>}</span>
+        <label className="g-btn primary g-keep" style={{ cursor: "pointer" }}>Importar estoque (Excel)<input type="file" accept=".xlsx,.xls,.csv" style={{ display: "none" }} onChange={(e) => { importar(e.target.files[0]); e.target.value = ""; }} /></label>
+      </div>}
+      {msg && <div className="g-alert" style={{ marginBottom: 12 }}>{msg}</div>}
+
+      <div className="g-filterbar" style={{ padding: "10px 16px", marginBottom: 12, borderRadius: 6 }}>
+        <div className="g-field"><label>Buscar</label><input type="text" value={f.busca} onChange={(e) => setF((p) => ({ ...p, busca: e.target.value }))} placeholder="item, part no, local…" /></div>
+        <div className="g-field"><label>Categoria</label><select value={f.cat} onChange={(e) => setF((p) => ({ ...p, cat: e.target.value }))}>{["Críticos", "Não críticos", "Todos"].map((o) => <option key={o}>{o}</option>)}</select></div>
+        <div className="g-field"><label>Situação</label><select value={f.sit} onChange={(e) => setF((p) => ({ ...p, sit: e.target.value }))}>{["Todas", "Abaixo do mínimo", "Zerado", "No mínimo", "OK"].map((o) => <option key={o}>{o}</option>)}</select></div>
+        <div className="g-field"><label>Requisição</label><select value={f.req} onChange={(e) => setF((p) => ({ ...p, req: e.target.value }))}>{["Todas", "Sem requisição", "Com requisição", "Em atraso (≥ prazo)"].map((o) => <option key={o}>{o}</option>)}</select></div>
+        <div className="g-field"><label>Local</label><select value={f.local} onChange={(e) => setF((p) => ({ ...p, local: e.target.value }))}>{locais.map((o) => <option key={o}>{o}</option>)}</select></div>
+        <div className="g-field"><label>Prazo p/ cobrar (dias)</label><input type="number" min="1" style={{ width: 80 }} value={prazo} onChange={(e) => setPrazo(Math.max(1, Number(e.target.value) || 1))} /></div>
+      </div>
+
+      <div className="g-panel" style={{ marginBottom: 14 }}>
+        <div className="g-panel-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+          <span className="g-panel-title">E-mail de cobrança (cruzado com a aba Materiais)</span>
+          <label style={{ fontSize: 12.5, display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={inclNaoCrit} onChange={(e) => setInclNaoCrit(e.target.checked)} />incluir também itens não críticos abaixo do mínimo</label>
+        </div>
+        <div style={{ padding: "4px 16px 14px" }}>
+          <div style={{ display: "flex", gap: 22, flexWrap: "wrap", fontSize: 13, marginBottom: 8 }}>
+            <span><b style={{ color: "var(--crit)", fontSize: 18 }}>{emailSem.length}</b> abaixo do mínimo <b>sem requisição</b> → bordo precisa criar</span>
+            <span><b style={{ color: "var(--warn)", fontSize: 18 }}>{emailAtraso.length}</b> com requisição <b>aberta há {prazo}+ dias</b> → cobrar andamento</span>
+            <span><b style={{ color: "var(--ok)", fontSize: 18 }}>{emailAndando}</b> com requisição em dia (nada a fazer)</span>
+          </div>
+          <textarea className="g-edit-wrap" rows={10} style={{ width: "100%", fontFamily: "inherit", fontSize: 12.5 }} value={emailTxt} onChange={(e) => setEmailEdit(e.target.value)} placeholder="Importe o estoque para gerar o e-mail." />
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+            <button className="g-btn primary g-keep" disabled={!emailSem.length && !emailAtraso.length} onClick={emailCobrar}>✉ Abrir e-mail</button>
+            <button className="g-btn g-keep" disabled={!emailSem.length && !emailAtraso.length} onClick={copiarEmail}>Copiar texto</button>
+            {emailEdit !== null && <button className="g-btn g-keep" onClick={() => setEmailEdit(null)}>Refazer texto</button>}
+            {!readOnly && <button className="g-btn g-keep" disabled={!emailSem.length && !emailAtraso.length} onClick={registrarCobrancaEmail} title="Guarda a data da cobrança em cada item, para você ver quem já foi cobrado">Registrar que cobrei</button>}
+          </div>
+        </div>
+      </div>
+
+      <div className="g-panel" style={{ padding: 0, overflow: "hidden" }}>
+        <div className="g-panel-head"><span className="g-panel-title">Estoque de bordo ({vis.length}{vis.length !== linhas.length ? ` de ${linhas.length}` : ""})</span>{paginas > 1 && <span className="g-muted" style={{ fontSize: 12 }}> · página {pagAt + 1}/{paginas} <button className="g-btn" disabled={pagAt === 0} onClick={() => setPag(pagAt - 1)}>‹</button> <button className="g-btn" disabled={pagAt >= paginas - 1} onClick={() => setPag(pagAt + 1)}>›</button></span>}</div>
+        <div className="g-table-wrap" style={{ maxHeight: 640, overflow: "auto" }}>
+          <table className="g-table tbl-modern">
+            <thead><tr><th style={{ minWidth: 260 }}>Item</th><th>Part No / SAP</th><th style={{ minWidth: 150 }}>Local</th><th>Crítico</th><th>Estoque</th><th>Mín</th><th>Máx</th><th>Pedido (TM)</th><th>Falta</th><th>Situação</th><th style={{ minWidth: 230 }}>Requisições abertas</th><th></th></tr></thead>
+            <tbody>
+              {linhas.length === 0 && <tr><td colSpan={12} className="g-muted" style={{ textAlign: "center", padding: 18 }}>Nenhum estoque importado. Use “Importar estoque (Excel)”.</td></tr>}
+              {linhas.length > 0 && vis.length === 0 && <tr><td colSpan={12} className="g-muted" style={{ textAlign: "center", padding: 18 }}>Nenhum item nesse filtro.</td></tr>}
+              {vis.slice(pagAt * PAG, pagAt * PAG + PAG).map((l) => (
+                <tr key={l.k} className="g-row tbl-row" style={{ "--c": corSit[l.sit] }}>
+                  <td><b>{l.n}</b><div className="g-muted" style={{ fontSize: 11 }}>{l.mk}{l.cat ? ` · ${l.cat}` : ""}</div></td>
+                  <td style={{ fontSize: 12 }}>{l.pn || "—"}{estSap(l) && <div className="g-muted" style={{ fontSize: 11 }}>SAP {estSap(l)}</div>}</td>
+                  <td style={{ fontSize: 12 }}>{l.loc || "—"}</td>
+                  <td><input type="checkbox" checked={l.crit} disabled={readOnly} onChange={() => alternarCrit(l)} title="Marcar/desmarcar como item crítico" /></td>
+                  <td><b>{l.est}</b> <span className="g-muted" style={{ fontSize: 11 }}>{l.um}</span></td><td>{l.min}</td><td>{l.max || "—"}</td><td>{l.ped || "—"}</td>
+                  <td style={{ color: l.falta > 0 ? "var(--crit)" : undefined, fontWeight: 700 }}>{l.falta > 0 ? l.falta : "—"}</td>
+                  <td><b style={{ color: corSit[l.sit] }}>{l.sit}</b>{l.semReq && <div style={{ fontSize: 11, color: "var(--crit)" }}>sem requisição</div>}{ultCob(l) && <div className="g-muted" style={{ fontSize: 10.5 }}>cobrado em {fmtDataCompleta(ultCob(l).data)}</div>}</td>
+                  <td style={{ fontSize: 11.5 }}>{l.reqs.length ? l.reqs.map((r) => <div key={r.id}>{r.status} · <b style={{ color: (r._d ?? 0) >= prazo ? "var(--crit)" : undefined }}>{r._d ?? "?"} d</b>{r.po ? ` · PO ${r.po}` : ""} · qtd {r.quantidade}</div>) : <span className="g-muted">—</span>}</td>
+                  <td>{!readOnly && l.falta > 0 && !l.reqs.length && <button className="g-btn primary g-keep" onClick={() => criarReq(l)} title="Cria a requisição em Materiais já preenchida">Criar requisição</button>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </>
   );
 }
