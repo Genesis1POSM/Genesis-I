@@ -719,9 +719,12 @@ const deptsBordoUsuario = (u) => (Array.isArray(u?.bordoDepts) ? u.bordoDepts : 
 const semAcentoD = (x) => String(x ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 const canonDept = (d) => MAT_DEPTS.find((x) => semAcentoD(x) === semAcentoD(d)) || BORDO_DEPTS.find((x) => semAcentoD(x) === semAcentoD(d)) || d;
 const canonMat = (rows) => (rows || []).map((r) => { const c = canonDept(r && r.departamento); return r && c !== r.departamento ? { ...r, departamento: c } : r; });
+/* perfil "Editor" sem nenhum departamento marcado = edita todos (só "Visualizador" depende da marcação por departamento) */
+const editorLivreMat = (u) => !!u && !isAdminUser(u) && ((u.role !== "viewer" && !(Array.isArray(u.matDepts) && u.matDepts.length) && !u.matDept) || (u.role === "viewer" && Array.isArray(u.editTabs) && u.editTabs.includes("materials")));
+const editorLivreBordo = (u) => !!u && !isAdminUser(u) && u.role !== "viewer" && !(Array.isArray(u.bordoDepts) && u.bordoDepts.length);
 const podeEditarMat = (u, depto) => {
   if (!u) return false;
-  if (isAdminUser(u)) return true;
+  if (isAdminUser(u) || editorLivreMat(u)) return true;
   const ds = deptsDoUsuario(u);
   return ds.includes("Almoxarifado") || ds.includes(canonDept(depto));
 };
@@ -729,7 +732,7 @@ const podeEditarMat = (u, depto) => {
    (Almoxarifado aqui é um departamento como os outros). Mesma regra no servidor (matmerge.js). */
 const podeEditarBordo = (u, depto) => {
   if (!u) return false;
-  if (isAdminUser(u)) return true;
+  if (isAdminUser(u) || editorLivreBordo(u)) return true;
   return deptsBordoUsuario(u).includes(depto);
 };
 /* junta a lista local com a do servidor, linha a linha (a edição mais recente de cada requisição vence) */
@@ -1200,9 +1203,9 @@ const CHAVES_ABA = {
   tmmaster: ["tmDue", "tmHistory", "tmDueSnapshots", "tmFailures", "regObrig", "planosBordo"],
   certificacoes: ["certificacoes"],
   payments: ["payments", "serviceInvoices"],
-  costs: ["exchangeRate", "opCategories"],
+  costs: ["exchangeRate", "opCategories", "materials"],
 };
-const EDIT_TABS = [["manutencao", "Manutenção"], ["tmmaster", "TM Master"], ["certificacoes", "Certificações"], ["payments", "Pagamentos"], ["costs", "Custos"]];
+const EDIT_TABS = [["materials", "Materiais (todos os departamentos)"], ["manutencao", "Manutenção"], ["tmmaster", "TM Master"], ["certificacoes", "Certificações"], ["payments", "Pagamentos"], ["costs", "Custos"]];
 const chavesEditaveisU = (u) => [...new Set((Array.isArray(u && u.editTabs) ? u.editTabs : []).flatMap((t) => CHAVES_ABA[t] || []))];
 /* "Serviços" e "Planejamento" viraram a aba "Manutenção": quem tinha uma delas ganha Manutenção */
 const normTabs = (tabs) => (Array.isArray(tabs) ? [...new Set(tabs.map((k) => (k === "services" || k === "planejamento" ? "manutencao" : k)))] : tabs);
@@ -7598,7 +7601,7 @@ const BordoRegistroView = ({ tmBordo, setTmBordo, setBordoDeleted, tmDue, tmHist
   const pode = (d) => podeEditarBordo(currentUser, d);
   /* quem lançou o registro continua podendo editá-lo (além de quem tem o departamento liberado) */
   const podeRow = (r) => pode(r.departamento) || bordoDono(r, currentUser);
-  const deptsEditaveis = admin ? BORDO_DEPTS : deptsBordoUsuario(currentUser);
+  const deptsEditaveis = admin || editorLivreBordo(currentUser) ? BORDO_DEPTS : deptsBordoUsuario(currentUser);
   const podeCriar = deptsEditaveis.length > 0;
   const [msg, setMsg] = useState("");
   const [novo, setNovo] = useState(null);
@@ -9463,9 +9466,9 @@ function MaterialsView({ setExportXlsxFn, setReportFn, matReqs, setMatReqs, setM
   const admin = isAdminUser(currentUser);
   const meusDeptos = deptsDoUsuario(currentUser);
   const almox = meusDeptos.includes("Almoxarifado");
-  const verTodos = admin || almox;
+  const verTodos = admin || almox || editorLivreMat(currentUser);
   const pode = (d) => podeEditarMat(currentUser, d);
-  const deptsEditaveis = admin || almox ? MAT_DEPTS : meusDeptos;
+  const deptsEditaveis = admin || almox || editorLivreMat(currentUser) ? MAT_DEPTS : meusDeptos;
   const podeCriar = deptsEditaveis.length > 0;
 
   const [f, setF] = useState({ busca: "", dept: "Todos", status: "Todos", proc: "Todos", prio: "Todos", meu: false });
