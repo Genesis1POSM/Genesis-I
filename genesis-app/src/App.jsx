@@ -6020,6 +6020,7 @@ function FunilManutencaoView({ tmDue, tmFailures, stage, setStage, planningItems
   const [visMes, setVisMes] = useState("Todos");
   const [mostrarPassados, setMostrarPassados] = useState(false);
   const [lAberta, setLAberta] = useState(true);
+  const [buscaCand, setBuscaCand] = useState("");
   const [lTodos, setLTodos] = useState(false);
   const [decSel, setDecSel] = useState(["Porto", ""]);
   const pcsTodos = useMemo(() => [...new Set([...allPortCallDates, ...rows.flatMap((r) => r.execs.map((e) => e.pc))].filter(Boolean))].sort(), [allPortCallDates, rows]);
@@ -6030,7 +6031,8 @@ function FunilManutencaoView({ tmDue, tmFailures, stage, setStage, planningItems
   const mesesDisp = [...new Set(flat.map((x) => x.e.pc.slice(0, 7)))].sort();
   const pcsComExec = [...new Set(flat.map((x) => x.e.pc))].sort().filter((d) => (mostrarPassados || new Date(`${d}T${portCallMeta?.[d]?.startTime || "00:00"}:00`).getTime() + (portCallMeta?.[d]?.duration || 24) * 3600000 >= Date.now()) && (visMes === "Todos" || d.slice(0, 7) === visMes));
   const toggleDec = (d) => setDecSel((a) => (a.includes(d) ? a.filter((x) => x !== d) : [...a, d]));
-  const candid = abertos.filter((r) => temDec(r, decSel));
+  const _bq = buscaCand.trim().toLowerCase();
+  const candid = abertos.filter((r) => temDec(r, decSel)).filter((r) => !_bq || [r.nome, r.origem, r.area, r.empresa, r.local, r.obs].some((v) => String(v || "").toLowerCase().includes(_bq)));
   const candidVis = lTodos ? candid : candid.slice(0, 8);
   const acumDe = (r) => r.execs.reduce((t, e) => t + (Number(e.pct) || 0), 0);
 
@@ -6210,8 +6212,8 @@ function FunilManutencaoView({ tmDue, tmFailures, stage, setStage, planningItems
       </div>
 
       <div className="g-panel">
-        <div className="g-panel-head"><span className="g-panel-title">Itens das decisões marcadas ({candid.length}) — adicione ao Port Call de destino{destPc ? `: ${portCallLabel(destPc)}` : ""}</span><button className="g-btn" style={{ marginLeft: "auto", marginRight: 6, padding: "2px 10px", fontSize: 11 }} onClick={() => setLAberta((v) => !v)}>{lAberta ? "▲ Recolher lista" : "▼ Expandir lista"}</button>{candid.some((r) => r.execs.length === 0) && <button className="g-btn g-keep" disabled={!destPc} onClick={levarTodos}>Levar todos os sem Port Call</button>}</div>
-        {!lAberta ? <div className="g-muted" style={{ fontSize: 12 }}>Lista recolhida — {candid.length} item(ns) aguardando Port Call. Clique em “Expandir lista” para ver.</div> : candid.length === 0 ? <div className="g-muted" style={{ fontSize: 12 }}>Nenhum item. Na etapa 2, defina a decisão dos itens (ou marque outras decisões acima).</div> : (
+        <div className="g-panel-head"><span className="g-panel-title">Itens das decisões marcadas ({candid.length}) — adicione ao Port Call de destino{destPc ? `: ${portCallLabel(destPc)}` : ""}</span><input type="search" value={buscaCand} onChange={(e) => setBuscaCand(e.target.value)} placeholder="🔍 Buscar manutenção (nome, origem, área, empresa)…" style={{ marginLeft: "auto", marginRight: 8, padding: "3px 10px", fontSize: 12, width: 300, border: "1px solid var(--border)", borderRadius: 6 }} /><button className="g-btn" style={{ marginRight: 6, padding: "2px 10px", fontSize: 11 }} onClick={() => setLAberta((v) => !v)}>{lAberta ? "▲ Recolher lista" : "▼ Expandir lista"}</button>{candid.some((r) => r.execs.length === 0) && <button className="g-btn g-keep" disabled={!destPc} onClick={levarTodos}>Levar todos os sem Port Call</button>}</div>
+        {!lAberta ? <div className="g-muted" style={{ fontSize: 12 }}>Lista recolhida — {candid.length} item(ns) aguardando Port Call. Clique em “Expandir lista” para ver.</div> : candid.length === 0 ? <div className="g-muted" style={{ fontSize: 12 }}>{buscaCand ? "Nenhuma manutenção encontrada para essa busca." : "Nenhum item. Na etapa 2, defina a decisão dos itens (ou marque outras decisões acima)."}</div> : (
           <><div className="g-table-wrap"><table className="g-table"><tbody>
             {candidVis.map((r) => {
               const ac = acumDe(r); const falta = Math.max(0, 100 - ac); const ja = r.execs.some((e) => e.pc === destPc);
