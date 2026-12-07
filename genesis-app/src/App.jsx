@@ -5662,6 +5662,7 @@ const funilIni = (pc, meta) => `${pc}T${(meta && meta[pc] && meta[pc].startTime)
 const pcFimStr = (pc, meta) => { const m = (meta && meta[pc]) || {}; const d = new Date(new Date(`${pc}T${m.startTime || "00:00"}:00`).getTime() + (Number(m.duration) || 24) * 3600000); const q = (n) => String(n).padStart(2, "0"); return `${q(d.getDate())}/${q(d.getMonth() + 1)}/${d.getFullYear()} ${q(d.getHours())}:${q(d.getMinutes())}`; };
 const funilSomaH = (iniStr, h) => { const d = new Date(iniStr); d.setMinutes(d.getMinutes() + Math.round((Number(h) || 9) * 60)); const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
 
+const aprovsDe = (w) => (Array.isArray(w.matAprovs) ? w.matAprovs : (w.matAprov || w.matAprovData) ? [{ nome: String(w.matAprov ?? ""), data: w.matAprovData || "" }] : []);
 function ChipsLista({ valores, opcoes, onChange, cores, placeholder, vazio }) {
   const resto = opcoes.filter((o) => !valores.includes(o));
   return (
@@ -5790,10 +5791,11 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     <div className="g-panel">
       <div className="g-panel-head"><span className="g-panel-title">{titulo} ({lst.length})</span></div>
       <div className="g-table-wrap" style={{ maxHeight: 620, overflow: "auto" }}>
-        <table className="g-table tbl-modern g-editavel">
-          <thead><tr><th style={{ minWidth: 220 }}>Manutenção</th><th>Origem</th><th style={{ minWidth: 150 }}>Categoria</th><th style={{ minWidth: 130 }}>Área / localização</th><th style={{ minWidth: 120 }}>Empresa</th><th style={{ minWidth: 240 }}>Plano de ação</th><th>Impacto</th><th>Material?</th><th style={{ minWidth: 90 }}>GNSI</th><th style={{ minWidth: 130 }}>Criação GNSI</th><th style={{ minWidth: 90 }}>RC</th><th style={{ minWidth: 130 }}>Criação RC</th><th style={{ minWidth: 90 }}>PO</th><th style={{ minWidth: 130 }}>Criação PO</th><th style={{ minWidth: 240 }}>Aprovadores (nome)</th><th style={{ minWidth: 130 }}>Data aprovação</th><th>Status</th><th></th></tr></thead>
+        <table className="g-table tbl-modern g-editavel tbl-mapa">
+          <style>{".tbl-mapa th,.tbl-mapa td{white-space:normal !important;vertical-align:top} .tbl-mapa th{line-height:1.2} .tbl-mapa select,.tbl-mapa input,.tbl-mapa textarea{min-width:0}"}</style>
+          <thead><tr><th style={{ minWidth: 200 }}>Manutenção</th><th style={{ minWidth: 110 }}>Origem</th><th style={{ minWidth: 150 }}>Categoria</th><th style={{ minWidth: 120 }}>Área / localização</th><th style={{ minWidth: 110 }}>Empresa</th><th style={{ minWidth: 200 }}>Plano de ação</th><th style={{ minWidth: 95 }}>Impacto</th><th style={{ minWidth: 80 }}>Material?</th><th style={{ minWidth: 90 }}>GNSI</th><th style={{ minWidth: 125 }}>Criação GNSI</th><th style={{ minWidth: 90 }}>RC</th><th style={{ minWidth: 125 }}>Criação RC</th><th style={{ minWidth: 90 }}>PO</th><th style={{ minWidth: 125 }}>Criação PO</th><th style={{ minWidth: 300 }}>Aprovadores e data de aprovação</th><th style={{ minWidth: 135 }}>Status</th><th></th></tr></thead>
           <tbody>
-            {lst.length === 0 && <tr><td colSpan={19} className="g-muted" style={{ textAlign: "center", padding: 18 }}>Nada mapeado com esse filtro.</td></tr>}
+            {lst.length === 0 && <tr><td colSpan={17} className="g-muted" style={{ textAlign: "center", padding: 18 }}>Nada mapeado com esse filtro.</td></tr>}
             {lst.map((r) => {
               const w = r.raw || {};
               const camp = (val, k, tipo) => <td>{r.material ? <BufInput style={inp} type={tipo || "text"} value={val || ""} onChange={(e) => set(r, { [k]: e.target.value })} /> : <span className="g-muted">—</span>}</td>;
@@ -5809,8 +5811,17 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
                     <td>{r.src !== "D" ? <select style={inp} value={r.impacto === "—" ? "Médio" : r.impacto} onChange={(e) => set(r, { impacto: e.target.value })}>{IMPACT_LEVELS.map((o) => <option key={o}>{o}</option>)}</select> : <span className="g-muted">—</span>}</td>
                     <td><select style={{ ...inp, minWidth: 64, fontWeight: 700, color: r.material ? "var(--warn)" : undefined }} value={r.material ? "Sim" : "Não"} onChange={(e) => set(r, { material: e.target.value === "Sim" })}><option>Não</option><option>Sim</option></select></td>
                     {camp(w.matGnsi, "matGnsi")}{camp(w.matGnsiData, "matGnsiData", "date")}{camp(w.matRc, "matRc")}{camp(w.matRcData, "matRcData", "date")}{camp(r.po, "po")}{camp(w.matPoData, "matPoData", "date")}
-                    <td>{r.material ? <TextoAuto style={inp} value={String(w.matAprov ?? "")} onChange={(v) => set(r, { matAprov: v })} placeholder="nome(s) de quem aprova" /> : <span className="g-muted">—</span>}</td>
-                    {camp(w.matAprovData, "matAprovData", "date")}
+                    <td>{r.material ? (() => {
+                      const lst = aprovsDe(w); const setL = (nl) => set(r, { matAprovs: nl });
+                      return <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                        {lst.map((a, k) => <div key={k} style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                          <TextoAuto style={{ ...inp, flex: 1, minWidth: 110 }} value={a.nome || ""} placeholder="nome do aprovador" onChange={(v) => setL(lst.map((x, q) => (q === k ? { ...x, nome: v } : x)))} />
+                          <BufInput style={{ ...inp, width: 118 }} type="date" value={a.data || ""} onChange={(e) => setL(lst.map((x, q) => (q === k ? { ...x, data: e.target.value } : x)))} />
+                          <span className="g-btn ghost danger" title="Remover aprovador" onClick={() => setL(lst.filter((_, q) => q !== k))}>×</span>
+                        </div>)}
+                        <span className="g-btn g-keep" style={{ fontSize: 11, padding: "2px 8px", width: "fit-content" }} onClick={() => setL([...lst, { nome: "", data: "" }])}>+ aprovador</span>
+                      </div>;
+                    })() : <span className="g-muted">—</span>}</td>
                     <td><select style={inp} value={r.status} onChange={(e) => set(r, { status: e.target.value })}>{PLAN_STATUS.map((o) => <option key={o}>{o}</option>)}</select></td>
                     <td style={{ whiteSpace: "nowrap" }}>{funilAberto(r) && <span className="g-btn ghost" title="Dar baixa (concluir) — vale para todas as categorias e para itens com o mesmo nome" onClick={() => darBaixa(r)}>✓ Baixa</span>}<span className="g-btn ghost danger" title="Excluir" onClick={() => apagar(r)}><Trash2 size={13} /></span></td>
                   </tr>
@@ -5840,7 +5851,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   const MAPA_COLS = ["Manutenção", "Origem", "Categoria", "Área / localização", "Empresa", "Plano de ação", "Impacto", "Material?", "GNSI", "Criação GNSI", "RC", "Criação RC", "PO", "Criação PO", "Aprovadores (nome)", "Data aprovação", "Status"];
   const baixarModeloMapa = () => {
     const wb = XLSX.utils.book_new();
-    const ex = { "Manutenção": "Troca do selo da bomba 2", "Origem": "Bordo", "Categoria": "Corretiva", "Área / localização": "Praça de máquinas", "Empresa": "Empresa X", "Plano de ação": "Substituir selo mecânico", "Impacto": "Médio", "Material?": "Sim", "GNSI": "12345", "Criação GNSI": "01/12/2026", "RC": "67890", "Criação RC": "02/12/2026", "PO": "", "Criação PO": "", "Aprovadores (nome)": "", "Data aprovação": "", "Status": "A Executar" };
+    const ex = { "Manutenção": "Troca do selo da bomba 2", "Origem": "Bordo", "Categoria": "Corretiva", "Área / localização": "Praça de máquinas", "Empresa": "Empresa X", "Plano de ação": "Substituir selo mecânico", "Impacto": "Médio", "Material?": "Sim", "GNSI": "12345", "Criação GNSI": "01/12/2026", "RC": "67890", "Criação RC": "02/12/2026", "PO": "", "Criação PO": "", "Aprovadores (nome)": "Fulano; Beltrano", "Data aprovação": "03/12/2026; 05/12/2026", "Status": "A Executar" };
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([ex], { header: MAPA_COLS }), "Mapeamento");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
       ["Coluna", "Valores aceitos"],
@@ -5852,7 +5863,8 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       ["Material?", "Sim / Não (se preencher GNSI, RC ou PO e deixar vazio, entende como Sim)"],
       ["GNSI / RC / PO", "Número ou texto livre"],
       ["Criação GNSI / Criação RC / Criação PO / Data aprovação", "Data (dd/mm/aaaa ou aaaa-mm-dd)"],
-      ["Aprovadores (nome)", "Nome(s) de quem aprova"],
+      ["Aprovadores (nome)", "Nome(s) de quem aprova — mais de um separados por ponto e vírgula (;)"],
+      ["Data aprovação", "Uma data por aprovador, na mesma ordem e separadas por ponto e vírgula (;). Ex.: 03/12/2026; 05/12/2026"],
       ["Status", PLAN_STATUS.join(" / ")],
     ]), "Instruções");
     XLSX.writeFile(wb, "Modelo-Importacao-Mapeamento.xlsx");
@@ -5878,7 +5890,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           const status = achar(PLAN_STATUS, g(row, "Status"), "A Executar");
           const decisao = g(row, "Decisão", "Decisao").split(/[,;/]/).map((x) => achar(FUNIL_DECISOES, x.trim(), "")).filter(Boolean);
           const dur = Number(String(g(row, "Duração (h)")).replace(",", "."));
-          const mx = { matGnsi: g(row, "GNSI"), matGnsiData: dtIso(g(row, "Criação GNSI")), matRc: g(row, "RC"), matRcData: dtIso(g(row, "Criação RC")), matPoData: dtIso(g(row, "Criação PO")), matAprov: g(row, "Aprovadores (nome)", "Aprovadores"), matAprovData: dtIso(g(row, "Data aprovação")) };
+          const mx = { matGnsi: g(row, "GNSI"), matGnsiData: dtIso(g(row, "Criação GNSI")), matRc: g(row, "RC"), matRcData: dtIso(g(row, "Criação RC")), matPoData: dtIso(g(row, "Criação PO")), matAprovs: (() => { const ns = g(row, "Aprovadores (nome)", "Aprovadores").split(/[;\n]/).map((x) => x.trim()); const ds = g(row, "Data aprovação").split(/[;\n]/).map((x) => dtIso(x.trim())); const n = Math.max(ns.filter(Boolean).length ? ns.length : 0, ds.filter(Boolean).length ? ds.length : 0); return Array.from({ length: n }, (_, k) => ({ nome: ns[k] || "", data: ds[k] || "" })); })() };
           const poV = g(row, "PO"); const matTxt = nn(g(row, "Material?", "Precisa de material"));
           const mat = matTxt ? ["sim", "s", "yes"].includes(matTxt) : !!(mx.matGnsi || mx.matRc || poV);
           const categoria = g(row, "Categoria").split(/[,;/+]/).map((x) => achar(FUNIL_CATEGORIAS, x.trim(), "")).filter(Boolean);
