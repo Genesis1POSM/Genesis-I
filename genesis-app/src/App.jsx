@@ -5791,12 +5791,12 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       <div className="g-panel-head"><span className="g-panel-title">{titulo} ({lst.length})</span></div>
       <div className="g-table-wrap" style={{ maxHeight: 620, overflow: "auto" }}>
         <table className="g-table tbl-modern g-editavel">
-          <thead><tr><th style={{ minWidth: 220 }}>Manutenção</th><th>Origem</th><th style={{ minWidth: 150 }}>Categoria</th><th style={{ minWidth: 130 }}>Área / localização</th><th style={{ minWidth: 120 }}>Empresa</th><th style={{ minWidth: 240 }}>Plano de ação</th><th>Impacto</th><th>Material?</th><th>Status</th><th></th></tr></thead>
+          <thead><tr><th style={{ minWidth: 220 }}>Manutenção</th><th>Origem</th><th style={{ minWidth: 150 }}>Categoria</th><th style={{ minWidth: 130 }}>Área / localização</th><th style={{ minWidth: 120 }}>Empresa</th><th style={{ minWidth: 240 }}>Plano de ação</th><th>Impacto</th><th>Material?</th><th style={{ minWidth: 90 }}>GNSI</th><th style={{ minWidth: 130 }}>Criação GNSI</th><th style={{ minWidth: 90 }}>RC</th><th style={{ minWidth: 130 }}>Criação RC</th><th style={{ minWidth: 90 }}>PO</th><th style={{ minWidth: 130 }}>Criação PO</th><th style={{ minWidth: 240 }}>Aprovadores (nome)</th><th style={{ minWidth: 130 }}>Data aprovação</th><th>Status</th><th></th></tr></thead>
           <tbody>
-            {lst.length === 0 && <tr><td colSpan={10} className="g-muted" style={{ textAlign: "center", padding: 18 }}>Nada mapeado com esse filtro.</td></tr>}
+            {lst.length === 0 && <tr><td colSpan={19} className="g-muted" style={{ textAlign: "center", padding: 18 }}>Nada mapeado com esse filtro.</td></tr>}
             {lst.map((r) => {
               const w = r.raw || {};
-              const camp = (lbl, val, k, tipo, w2) => (<div className="g-field" style={{ minWidth: w2 || 120 }}><label style={{ fontSize: 10.5 }}>{lbl}</label><BufInput style={inp} type={tipo || "text"} value={val || ""} onChange={(e) => set(r, { [k]: e.target.value })} /></div>);
+              const camp = (val, k, tipo) => <td>{r.material ? <BufInput style={inp} type={tipo || "text"} value={val || ""} onChange={(e) => set(r, { [k]: e.target.value })} /> : <span className="g-muted">—</span>}</td>;
               return (
                 <React.Fragment key={r.refKey || r.key}>
                   <tr className="g-row tbl-row">
@@ -5808,22 +5808,12 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
                     <td><TextoAuto style={{ ...inp, borderColor: String(r.plano).trim() ? undefined : "var(--warn)" }} value={r.plano} onChange={(v) => set(r, { plano: v })} placeholder="o que será feito" /></td>
                     <td>{r.src !== "D" ? <select style={inp} value={r.impacto === "—" ? "Médio" : r.impacto} onChange={(e) => set(r, { impacto: e.target.value })}>{IMPACT_LEVELS.map((o) => <option key={o}>{o}</option>)}</select> : <span className="g-muted">—</span>}</td>
                     <td><select style={{ ...inp, minWidth: 64, fontWeight: 700, color: r.material ? "var(--warn)" : undefined }} value={r.material ? "Sim" : "Não"} onChange={(e) => set(r, { material: e.target.value === "Sim" })}><option>Não</option><option>Sim</option></select></td>
+                    {camp(w.matGnsi, "matGnsi")}{camp(w.matGnsiData, "matGnsiData", "date")}{camp(w.matRc, "matRc")}{camp(w.matRcData, "matRcData", "date")}{camp(r.po, "po")}{camp(w.matPoData, "matPoData", "date")}
+                    <td>{r.material ? <TextoAuto style={inp} value={String(w.matAprov ?? "")} onChange={(v) => set(r, { matAprov: v })} placeholder="nome(s) de quem aprova" /> : <span className="g-muted">—</span>}</td>
+                    {camp(w.matAprovData, "matAprovData", "date")}
                     <td><select style={inp} value={r.status} onChange={(e) => set(r, { status: e.target.value })}>{PLAN_STATUS.map((o) => <option key={o}>{o}</option>)}</select></td>
                     <td style={{ whiteSpace: "nowrap" }}>{funilAberto(r) && <span className="g-btn ghost" title="Dar baixa (concluir) — vale para todas as categorias e para itens com o mesmo nome" onClick={() => darBaixa(r)}>✓ Baixa</span>}<span className="g-btn ghost danger" title="Excluir" onClick={() => apagar(r)}><Trash2 size={13} /></span></td>
                   </tr>
-                  {r.material && (
-                    <tr className="g-row">
-                      <td colSpan={10} style={{ background: "rgba(245,158,11,.07)", padding: "8px 14px" }}>
-                        <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "end" }}>
-                          <b style={{ fontSize: 12, alignSelf: "center" }}>Material:</b>
-                          {camp("GNSI", w.matGnsi, "matGnsi")}{camp("Data criação GNSI", w.matGnsiData, "matGnsiData", "date", 140)}
-                          {camp("RC", w.matRc, "matRc")}{camp("Data criação RC", w.matRcData, "matRcData", "date", 140)}
-                          {camp("PO", r.po, "po")}{camp("Data criação PO", w.matPoData, "matPoData", "date", 140)}
-                          <div className="g-field" style={{ width: 150 }}><label style={{ fontSize: 10.5 }}>Cadeia de aprovação (nº de pessoas)</label><BufInput style={inp} type="number" min="0" step="1" value={w.matAprov ?? ""} onChange={(e) => set(r, { matAprov: e.target.value === "" ? "" : Math.max(0, Number(e.target.value)) })} /></div>
-                        </div>
-                      </td>
-                    </tr>
-                  )}
                 </React.Fragment>
               );
             })}
