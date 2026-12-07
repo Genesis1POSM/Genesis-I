@@ -5672,7 +5672,7 @@ function ChipsLista({ valores, opcoes, onChange, cores, placeholder, vazio }) {
   );
 }
 
-function FunilManutencaoView({ tmDue, tmFailures, stage, setStage, planningItems, setPlanningItems, docagemItems, setDocagemItems, allPortCallDates, portCallLabel, portCallMeta, setPortCallMeta, setReportFn, setExportXlsxFn }) {
+function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planningItems, setPlanningItems, docagemItems, setDocagemItems, allPortCallDates, portCallLabel, portCallMeta, setPortCallMeta, setReportFn, setExportXlsxFn }) {
   const hoje = todayISO();
   /* itens do DUE (TM Master) e Failure Reports ainda não mapeados: aparecem na mesma tabela e viram item mapeado assim que o usuário age neles */
   const virtuais = useMemo(() => {
@@ -5775,7 +5775,6 @@ function FunilManutencaoView({ tmDue, tmFailures, stage, setStage, planningItems
       {passo(1, "mapa", "Mapeamento total", `${abertos.length} itens em aberto (Mapeados + DNV)`)}
       {passo(2, "analise", "Análise", `${nSem} sem decisão · ${nPorto} no Porto`)}
       {passo(3, "crono", "Cronograma", `${nCrono} item(ns) programados · ${nConf} execução(ões) em Serviços`)}
-      {passo(4, "docagem", "Docagem", `${nDoc} item(ns) com categoria Docagem`)}
     </div>
   );
 
@@ -5841,7 +5840,7 @@ function FunilManutencaoView({ tmDue, tmFailures, stage, setStage, planningItems
     if (nv.origem === "DNV") {
       setDocagemItems((r) => [...r, { id: uid("DOC"), nome: nv.nome.trim(), localizacao: nv.area, tipoPeriodo: "", empresa: nv.empresa, planoAcao: nv.plano, necessitaMaterial: false, poRelacionada: "", previsaoExecucao: "", dataConclusao: "", status: "A Executar", linkedServiceId: null, categoria: nv.cat ? [nv.cat] : ["Docagem"] }]);
     } else {
-      setPlanningItems((r) => [...r, { id: uid("PLAN"), nome: nv.nome.trim(), departamento: nv.area, empresa: nv.empresa, descricaoProblema: "", planoAcao: nv.plano, rc: "", obs: "", status: "A Executar", precisaMaterial: false, materialNecessario: "", poMaterial: "", impacto: nv.impacto, dataExecucao: "", linkedServiceId: null, jobTipo: "", jobNo: "", justificativa: "", origem: nv.origem, categoria: nv.cat ? [nv.cat] : (stage === "docagem" ? ["Docagem"] : []) }]);
+      setPlanningItems((r) => [...r, { id: uid("PLAN"), nome: nv.nome.trim(), departamento: nv.area, empresa: nv.empresa, descricaoProblema: "", planoAcao: nv.plano, rc: "", obs: "", status: "A Executar", precisaMaterial: false, materialNecessario: "", poMaterial: "", impacto: nv.impacto, dataExecucao: "", linkedServiceId: null, jobTipo: "", jobNo: "", justificativa: "", origem: nv.origem, categoria: nv.cat ? [nv.cat] : (soDoc ? ["Docagem"] : []) }]);
     }
     setNv((p) => ({ ...p, nome: "", plano: "" })); setMsg("Adicionado à lista."); setTimeout(() => setMsg(""), 2500);
   };
@@ -6231,8 +6230,8 @@ function FunilManutencaoView({ tmDue, tmFailures, stage, setStage, planningItems
 
   return (
     <>
-      {cab}
-      {stage === "mapa" ? etapa1 : stage === "analise" ? etapa2 : stage === "docagem" ? etapaDoc : etapa3}
+      {!soDoc && cab}
+      {soDoc ? etapaDoc : stage === "mapa" ? etapa1 : stage === "analise" ? etapa2 : etapa3}
     </>
   );
 }
@@ -6355,7 +6354,7 @@ function PlanejamentoView({ setPortCallMeta, workPackages, updWp, materials, set
   const docGroups = useMemo(() => groupRows(filteredDocagem, groupDoc, (d) => d.localizacao, "Sem localização"), [filteredDocagem, groupDoc]);
 
   React.useEffect(() => {
-    if (!setExportXlsxFn || planSubTab === "portcall" || planSubTab === "escopo" || planSubTab === "acao" || planSubTab === "funil") return;
+    if (!setExportXlsxFn || planSubTab === "portcall" || planSubTab === "escopo" || planSubTab === "acao" || planSubTab === "funil" || planSubTab === "docagemcat") return;
     setExportXlsxFn(() => () => {
       const wb = XLSX.utils.book_new();
       if (planSubTab === "mapeados") {
@@ -6374,7 +6373,7 @@ function PlanejamentoView({ setPortCallMeta, workPackages, updWp, materials, set
   }, [planSubTab, filteredMapeados, filteredDocagem, colunas, setExportXlsxFn]);
 
   React.useEffect(() => {
-    if (!setReportFn || planSubTab === "portcall" || planSubTab === "escopo" || planSubTab === "acao" || planSubTab === "funil") return;
+    if (!setReportFn || planSubTab === "portcall" || planSubTab === "escopo" || planSubTab === "acao" || planSubTab === "funil" || planSubTab === "docagemcat") return;
     setReportFn(() => () => {
       const doc = new jsPDF();
       if (planSubTab === "mapeados") {
@@ -6437,10 +6436,11 @@ function PlanejamentoView({ setPortCallMeta, workPackages, updWp, materials, set
     <>
       <div className="g-mode-toggle" style={{ marginBottom: 16, width: "fit-content", display: soDocagem ? "none" : undefined }}>
         <button className={planSubTab === "funil" ? "active" : ""} onClick={() => { setReportFn(null); setExportXlsxFn(null); setPlanSubTab("funil"); }}>Mapear → Analisar → Programar</button>
+        <button className={planSubTab === "docagemcat" ? "active" : ""} onClick={() => { setReportFn(null); setExportXlsxFn(null); setPlanSubTab("docagemcat"); }}>Docagem</button>
       </div>
 
-      {planSubTab === "funil" ? (
-        <FunilManutencaoView tmDue={tmDue} tmFailures={tmFailures} stage={funilStage} setStage={setFunilStage} planningItems={planningItems} setPlanningItems={setPlanningItems} docagemItems={docagemItems} setDocagemItems={setDocagemItems}
+      {planSubTab === "funil" || planSubTab === "docagemcat" ? (
+        <FunilManutencaoView soDoc={planSubTab === "docagemcat"} tmDue={tmDue} tmFailures={tmFailures} stage={funilStage} setStage={setFunilStage} planningItems={planningItems} setPlanningItems={setPlanningItems} docagemItems={docagemItems} setDocagemItems={setDocagemItems}
           allPortCallDates={allPortCallDates} portCallLabel={portCallLabel} portCallMeta={portCallMeta} setPortCallMeta={setPortCallMeta} setReportFn={setReportFn} setExportXlsxFn={setExportXlsxFn} />
       ) : planSubTab === "acao" ? (
         <PlanoAcaoBordoView planningItems={planningItems} docagemItems={docagemItems} planosBordo={planosBordo} setPlanosBordo={setPlanosBordo} updPlan={updPlan} remPlan={remPlan} updDocagem={updDocagem} remDocagem={remDocagem} setReportFn={setReportFn} setExportXlsxFn={setExportXlsxFn} />
