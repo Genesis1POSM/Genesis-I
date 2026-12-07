@@ -5730,22 +5730,34 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   const listaDoc = lista.filter((r) => r.cats.includes("Docagem"));
   const exportarTabela = () => {
     const ordO2 = (o) => { const i = FUNIL_ORIGENS.indexOf(o); return i < 0 ? 99 : i; };
+    const ordenadas = [...rows].sort((a, b) => ordO2(a.origem) - ordO2(b.origem));
+    const br = (d) => { const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : ""; };
+    const mapa = ordenadas.map((r) => {
+      const w = r.raw || {}; const ap = aprovsDe(w).filter((a) => a.nome || a.data);
+      return {
+        "Manutenção": r.nome, "Origem": r.origem, "Categoria": (r.cats || []).join(", "), "Área / localização": r.area || "", "Empresa": r.empresa || "", "Plano de ação": r.plano || "",
+        "Impacto": r.impacto === "—" ? "" : r.impacto, "Material?": r.material ? "Sim" : "Não",
+        "GNSI": w.matGnsi || "", "Criação GNSI": br(w.matGnsiData), "RC": w.matRc || "", "Criação RC": br(w.matRcData), "PO": r.po || "", "Criação PO": br(w.matPoData),
+        "Aprovadores (nome)": ap.map((a) => a.nome || "").join("; "), "Data aprovação": ap.map((a) => br(a.data)).join("; "), "Status": r.status || "",
+      };
+    });
     const dtf = (v) => (v ? String(v).replace("T", " ") : "");
-    const linhas = [...rows].sort((a, b) => ordO2(a.origem) - ordO2(b.origem)).map((r) => {
+    const extra = ordenadas.map((r) => {
       const ex = r.execs || [];
       return {
-        "Origem": r.origem, "Categoria": (r.cats || []).join(" + "), "Item": r.nome, "Área": r.area || "", "Empresa": r.empresa || "", "Plano de ação": r.plano || "", "Detalhe": r.info || "",
-        "Impacto": r.impacto === "—" ? "" : r.impacto, "Status": r.status || "", "Decisão": (r.decs || []).join(" + "),
-        "Duração (h)": durEfH(r.decs || [], r.duracaoH) || "", "Precisa de material": r.material ? "Sim" : "Não", "PO": r.po || "", "Análise": r.analise || "",
+        "Manutenção": r.nome, "Origem": r.origem, "Detalhe": r.info || "", "Decisão": (r.decs || []).join(" + "), "Duração (h)": durEfH(r.decs || [], r.duracaoH) || "", "Análise": r.analise || "",
         "Port Call(s)": ex.map((e) => (e.pc ? portCallLabel(e.pc) : "")).filter(Boolean).join(" | "),
         "Início": ex.map((e) => dtf(e.ini)).filter(Boolean).join(" | "), "Fim": ex.map((e) => dtf(e.fim)).filter(Boolean).join(" | "),
         "% executado": ex.length ? ex.map((e) => `${Number(e.pct) || 0}%`).join(" | ") : "", "Confirmado em Serviços": ex.length ? (ex.every((e) => e.conf) ? "Sim" : "Não") : "",
       };
     });
     const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.json_to_sheet(linhas.length ? linhas : [{ "—": "Sem itens" }]);
-    ws["!cols"] = [14, 14, 40, 16, 16, 40, 34, 10, 14, 28, 11, 12, 12, 30, 34, 18, 18, 14, 14].map((w) => ({ wch: w }));
-    XLSX.utils.book_append_sheet(wb, ws, "Planejamento");
+    const ws = XLSX.utils.json_to_sheet(mapa.length ? mapa : [{ "—": "Sem itens" }], { header: MAPA_COLS });
+    ws["!cols"] = [40, 14, 22, 20, 18, 40, 10, 10, 12, 13, 12, 13, 12, 13, 32, 24, 14].map((w) => ({ wch: w }));
+    XLSX.utils.book_append_sheet(wb, ws, "Mapeamento");
+    const ws2 = XLSX.utils.json_to_sheet(extra.length ? extra : [{ "—": "Sem itens" }]);
+    ws2["!cols"] = [40, 14, 34, 28, 11, 34, 30, 18, 18, 14, 14].map((w) => ({ wch: w }));
+    XLSX.utils.book_append_sheet(wb, ws2, "Análise e Cronograma");
     XLSX.writeFile(wb, `genesis-planejamento-${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
@@ -5756,7 +5768,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       <div className="g-field"><label>Origem (marque uma ou mais)</label><div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontSize: 12.5, paddingTop: 4 }}><label style={{ display: "flex", gap: 4, alignItems: "center", fontWeight: 700 }}><input type="checkbox" checked={!f.origens.length} onChange={() => setF((p) => ({ ...p, origens: [] }))} />Todas</label>{FUNIL_ORIGENS.map((o) => <label key={o} style={{ display: "flex", gap: 4, alignItems: "center", fontWeight: 600 }}><input type="checkbox" checked={f.origens.includes(o)} onChange={(e) => setF((p) => ({ ...p, origens: e.target.checked ? [...p.origens, o] : p.origens.filter((x) => x !== o) }))} />{o}</label>)}</div></div>
       <div className="g-field"><label>Categoria</label><select value={f.cat} onChange={(e) => setF((p) => ({ ...p, cat: e.target.value }))}>{["Todas", ...FUNIL_CATEGORIAS, "Sem categoria"].map((o) => <option key={o}>{o}</option>)}</select></div>
       {comDec && <div className="g-field"><label>Decisão</label><select value={f.dec} onChange={(e) => setF((p) => ({ ...p, dec: e.target.value }))}>{["Todas", "Sem decisão", ...FUNIL_DECISOES].map((o) => <option key={o}>{o}</option>)}</select></div>}
-      <div className="g-field" style={{ marginLeft: "auto", justifyContent: "flex-end" }}><button className="g-btn g-keep" onClick={exportarTabela} title="Exporta todos os itens (sem aplicar os filtros)">📊 Exportar tabela (Excel)</button></div>
+      <div className="g-field" style={{ marginLeft: "auto", justifyContent: "flex-end" }}><button className="g-btn g-keep" onClick={exportarTabela} title="Exporta todos os itens (sem aplicar os filtros) no mesmo formato do modelo de importação">📊 Exportar tabela (Excel)</button></div>
     </div>
   );
 
