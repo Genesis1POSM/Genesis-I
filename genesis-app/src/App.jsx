@@ -5837,21 +5837,23 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   const enter = (e) => { if (e.key === "Enter") adicionar(); };
   const porOrigem = FUNIL_ORIGENS.map((o) => ({ o, n: abertos.filter((r) => r.origem === o).length })).filter((x) => x.n);
 
-  const MAPA_COLS = ["Manutenção", "Origem", "Área / Localização", "Empresa", "Plano de ação", "Impacto", "Status", "Decisão", "Duração (h)", "RC", "Observação", "Precisa de material", "Material necessário"];
+  const MAPA_COLS = ["Manutenção", "Origem", "Categoria", "Área / localização", "Empresa", "Plano de ação", "Impacto", "Material?", "GNSI", "Criação GNSI", "RC", "Criação RC", "PO", "Criação PO", "Aprovadores (nome)", "Data aprovação", "Status"];
   const baixarModeloMapa = () => {
     const wb = XLSX.utils.book_new();
-    const ex = { "Manutenção": "Troca do selo da bomba 2", "Origem": "Bordo", "Área / Localização": "Praça de máquinas", "Empresa": "Empresa X", "Plano de ação": "Substituir selo mecânico", "Impacto": "Médio", "Status": "A Executar", "Decisão": "Porto", "Duração (h)": 8, "RC": "", "Observação": "", "Precisa de material": "Sim", "Material necessário": "Selo mecânico" };
+    const ex = { "Manutenção": "Troca do selo da bomba 2", "Origem": "Bordo", "Categoria": "Corretiva", "Área / localização": "Praça de máquinas", "Empresa": "Empresa X", "Plano de ação": "Substituir selo mecânico", "Impacto": "Médio", "Material?": "Sim", "GNSI": "12345", "Criação GNSI": "01/12/2026", "RC": "67890", "Criação RC": "02/12/2026", "PO": "", "Criação PO": "", "Aprovadores (nome)": "", "Data aprovação": "", "Status": "A Executar" };
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([ex], { header: MAPA_COLS }), "Mapeamento");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
       ["Coluna", "Valores aceitos"],
       ["Manutenção", "Obrigatório. Itens com nome já existente no mapeamento são ignorados (sem duplicar)."],
       ["Origem", FUNIL_ORIGENS.join(" / ") + " (vazio = Bordo). DNV vai para a lista de docagem."],
-      ["Categoria", FUNIL_CATEGORIAS.join(" / ") + " (opcional)."],
-      ["Área / Localização", "Texto livre"], ["Empresa", "Texto livre"], ["Plano de ação", "Texto livre"],
-      ["Impacto", IMPACT_LEVELS.join(" / ")], ["Status", PLAN_STATUS.join(" / ")],
-      ["Decisão", FUNIL_DECISOES.join(" / ") + " (pode colocar mais de uma, separadas por vírgula; vazio = sem decisão)"],
-      ["Duração (h)", "Número de horas previstas. Itens com decisão Em Operação usam 14 dias (336 h) se ficar vazio."], ["RC", "Texto livre"], ["Observação", "Texto livre"],
-      ["Precisa de material", "Sim / Não"], ["Material necessário", "Texto livre"],
+      ["Categoria", FUNIL_CATEGORIAS.join(" / ") + " (pode colocar mais de uma, separadas por vírgula)."],
+      ["Área / localização", "Texto livre"], ["Empresa", "Texto livre"], ["Plano de ação", "Texto livre"],
+      ["Impacto", IMPACT_LEVELS.join(" / ")],
+      ["Material?", "Sim / Não (se preencher GNSI, RC ou PO e deixar vazio, entende como Sim)"],
+      ["GNSI / RC / PO", "Número ou texto livre"],
+      ["Criação GNSI / Criação RC / Criação PO / Data aprovação", "Data (dd/mm/aaaa ou aaaa-mm-dd)"],
+      ["Aprovadores (nome)", "Nome(s) de quem aprova"],
+      ["Status", PLAN_STATUS.join(" / ")],
     ]), "Instruções");
     XLSX.writeFile(wb, "Modelo-Importacao-Mapeamento.xlsx");
   };
@@ -5863,7 +5865,8 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
         const wb = XLSX.read(evt.target.result, { type: "array" });
         const json = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" });
         const nn = (t) => String(t || "").toLowerCase().replace(/–/g, "-").split(/\s+/).filter(Boolean).join(" ");
-        const g = (row, c) => String(row[c] ?? "").trim();
+        const g = (row, ...cs) => { const m = row.__m || (row.__m = Object.fromEntries(Object.keys(row).map((k) => [nn(k), row[k]]))); for (const c of cs) { const v = m[nn(c)]; if (v !== undefined && String(v).trim() !== "") return String(v).trim(); } return ""; };
+        const dtIso = (v) => { const t = String(v || "").trim(); if (!t) return ""; if (/^\d{4,6}(\.\d+)?$/.test(t) && Number(t) > 20000) { const d = new Date(Math.round((Number(t) - 25569) * 86400000)); return d.toISOString().slice(0, 10); } const m = t.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/); if (m) return `${m[3].length === 2 ? "20" + m[3] : m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`; return /^\d{4}-\d{2}-\d{2}/.test(t) ? t.slice(0, 10) : ""; };
         const vistos = new Set([...planningItems, ...docagemItems].map((x) => nn(x.nome)));
         const achar = (lista, v, pad) => lista.find((o) => nn(o) === nn(v)) || pad;
         const novosM = [], novosD = []; let dup = 0, vazio = 0;
@@ -5873,12 +5876,15 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           vistos.add(nn(nome));
           const origem = achar(FUNIL_ORIGENS, g(row, "Origem"), "Bordo");
           const status = achar(PLAN_STATUS, g(row, "Status"), "A Executar");
-          const decisao = g(row, "Decisão").split(/[,;/]/).map((x) => achar(FUNIL_DECISOES, x.trim(), "")).filter(Boolean);
-          const dur = Number(String(g(row, "Duração (h)")).replace(",", ".")); const mat = nn(g(row, "Precisa de material")) === "sim";
+          const decisao = g(row, "Decisão", "Decisao").split(/[,;/]/).map((x) => achar(FUNIL_DECISOES, x.trim(), "")).filter(Boolean);
+          const dur = Number(String(g(row, "Duração (h)")).replace(",", "."));
+          const mx = { matGnsi: g(row, "GNSI"), matGnsiData: dtIso(g(row, "Criação GNSI")), matRc: g(row, "RC"), matRcData: dtIso(g(row, "Criação RC")), matPoData: dtIso(g(row, "Criação PO")), matAprov: g(row, "Aprovadores (nome)", "Aprovadores"), matAprovData: dtIso(g(row, "Data aprovação")) };
+          const poV = g(row, "PO"); const matTxt = nn(g(row, "Material?", "Precisa de material"));
+          const mat = matTxt ? ["sim", "s", "yes"].includes(matTxt) : !!(mx.matGnsi || mx.matRc || poV);
           const categoria = g(row, "Categoria").split(/[,;/+]/).map((x) => achar(FUNIL_CATEGORIAS, x.trim(), "")).filter(Boolean);
-          const base = { nome, ...(categoria.length ? { categoria } : {}), empresa: g(row, "Empresa"), planoAcao: g(row, "Plano de ação"), status, decisao, ...(dur > 0 ? { duracaoH: dur } : {}) };
-          if (origem === "DNV") novosD.push({ id: uid("DOC"), ...base, localizacao: g(row, "Área / Localização"), tipoPeriodo: "", necessitaMaterial: mat, poRelacionada: "", previsaoExecucao: "", dataConclusao: "", linkedServiceId: null });
-          else novosM.push({ id: uid("PLAN"), ...base, origem, departamento: g(row, "Área / Localização"), descricaoProblema: "", rc: g(row, "RC"), obs: g(row, "Observação"), precisaMaterial: mat, materialNecessario: g(row, "Material necessário"), poMaterial: "", impacto: achar(IMPACT_LEVELS, g(row, "Impacto"), "Baixo"), dataExecucao: "", linkedServiceId: null, jobTipo: "", jobNo: "", justificativa: "" });
+          const base = { nome, ...(categoria.length ? { categoria } : {}), empresa: g(row, "Empresa"), planoAcao: g(row, "Plano de ação"), status, ...(decisao.length ? { decisao } : {}), ...mx, ...(dur > 0 ? { duracaoH: dur } : {}) };
+          if (origem === "DNV") novosD.push({ id: uid("DOC"), ...base, localizacao: g(row, "Área / localização"), tipoPeriodo: "", necessitaMaterial: mat, poRelacionada: poV, previsaoExecucao: "", dataConclusao: "", linkedServiceId: null });
+          else novosM.push({ id: uid("PLAN"), ...base, origem, departamento: g(row, "Área / localização"), descricaoProblema: "", rc: g(row, "RC"), obs: g(row, "Observação"), precisaMaterial: mat, materialNecessario: g(row, "Material necessário"), poMaterial: poV, impacto: achar(IMPACT_LEVELS, g(row, "Impacto"), "Baixo"), dataExecucao: "", linkedServiceId: null, jobTipo: "", jobNo: "", justificativa: "" });
         });
         const nomesPlan = new Set(json.map((row) => nn(g(row, "Manutenção"))).filter(Boolean));
         const ausentes = [...planningItems.filter((x) => !x.refKey), ...docagemItems].filter((x) => funilAberto({ status: x.status || "A Executar" }) && !nomesPlan.has(nn(x.nome)));
