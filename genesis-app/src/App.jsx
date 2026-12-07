@@ -5648,6 +5648,7 @@ const execsDe = (it) => (it && Array.isArray(it.execucoes) ? it.execucoes : []);
 const pctAcumDe = (it) => execsDe(it).reduce((t, e) => t + (Number(e.pct) || 0), 0);
 const mesLabelPt = (ym) => { const [y, m] = String(ym).split("-"); const n = ["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"][Number(m) - 1] || ym; return `${n.charAt(0).toUpperCase()}${n.slice(1)} de ${y}`; };
 const FUNIL_CATEGORIAS = ["Corretiva", "Preventiva", "DNV", "Operação", "Parada Técnica", "Docagem", "Outros"];
+const catsDe = (v, docagem) => (Array.isArray(v) ? v : v ? [v] : docagem ? ["Docagem"] : []);
 const FUNIL_ORIGENS = ["Bordo", "TM Master", "Inspeção", "DUE", "Failure Report", "DNV", "Outro"];
 const FUNIL_DECISOES = ["Porto", "Em Operação", "Parada Técnica", "Docagem", "Aguardando Material"];
 const FUNIL_DEC_LEGADO = { "Faz no porto": "Porto", "Precisa de parada": "Parada Técnica", "Só docagem": "Docagem", "Aguardando material": "Aguardando Material", "Descartar": "" };
@@ -5661,6 +5662,16 @@ const funilIni = (pc, meta) => `${pc}T${(meta && meta[pc] && meta[pc].startTime)
 const pcFimStr = (pc, meta) => { const m = (meta && meta[pc]) || {}; const d = new Date(new Date(`${pc}T${m.startTime || "00:00"}:00`).getTime() + (Number(m.duration) || 24) * 3600000); const q = (n) => String(n).padStart(2, "0"); return `${q(d.getDate())}/${q(d.getMonth() + 1)}/${d.getFullYear()} ${q(d.getHours())}:${q(d.getMinutes())}`; };
 const funilSomaH = (iniStr, h) => { const d = new Date(iniStr); d.setMinutes(d.getMinutes() + Math.round((Number(h) || 9) * 60)); const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
 
+function ChipsLista({ valores, opcoes, onChange, cores, placeholder, vazio }) {
+  const resto = opcoes.filter((o) => !valores.includes(o));
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center", minWidth: 130 }}>
+      {valores.map((v) => <span key={v} style={{ fontSize: 10.5, fontWeight: 600, padding: "2px 4px 2px 8px", borderRadius: 10, background: (cores && cores[v]) || "var(--teal)", color: "#fff", whiteSpace: "nowrap" }}>{v}<span style={{ cursor: "pointer", marginLeft: 4, padding: "0 3px" }} title="Remover" onClick={() => onChange(valores.filter((x) => x !== v))}>×</span></span>)}
+      {resto.length > 0 && <select value="" onChange={(e) => e.target.value && onChange([...valores, e.target.value])} style={{ fontSize: 11, padding: "2px 4px", border: `1px solid ${valores.length || !vazio ? "var(--border)" : "var(--warn)"}`, borderRadius: 4, maxWidth: 130 }}><option value="">{valores.length ? "+ adicionar" : (placeholder || "— escolher —")}</option>{resto.map((o) => <option key={o}>{o}</option>)}</select>}
+    </div>
+  );
+}
+
 function FunilManutencaoView({ tmDue, tmFailures, stage, setStage, planningItems, setPlanningItems, docagemItems, setDocagemItems, allPortCallDates, portCallLabel, portCallMeta, setPortCallMeta, setReportFn, setExportXlsxFn }) {
   const hoje = todayISO();
   /* itens do DUE (TM Master) e Failure Reports ainda não mapeados: aparecem na mesma tabela e viram item mapeado assim que o usuário age neles */
@@ -5673,21 +5684,21 @@ function FunilManutencaoView({ tmDue, tmFailures, stage, setStage, planningItems
       const dd = dias(d); if (dd === null || dd > 60) return;
       const jk = `${bordoNorm(d.jobType)}|${bordoNorm(d.jobNo)}`; const ref = "T:" + jk;
       if (mats.has(ref) || jobs.has(jk) || out.some((o) => o.refKey === ref)) return;
-      out.push({ key: "V:" + ref, refKey: ref, src: "V", id: ref, origem: "DUE", nome: d.jobName || d.component || "—", area: d.department || "", empresa: "", plano: d.planoAcao || "", impacto: "—", status: "A Executar", material: false, po: d.po || "", decs: [], decisao: "", duracaoH: "", analise: "", pc: "", ordem: 0, ini: "", fim: "", conf: false, linked: null, execs: [],
+      out.push({ key: "V:" + ref, refKey: ref, src: "V", id: ref, cats: [], raw: {}, origem: "DUE", nome: d.jobName || d.component || "—", area: d.department || "", empresa: "", plano: d.planoAcao || "", impacto: "—", status: "A Executar", material: false, po: d.po || "", decs: [], decisao: "", duracaoH: "", analise: "", pc: "", ordem: 0, ini: "", fim: "", conf: false, linked: null, execs: [],
         info: `${d.jobType || ""} ${d.jobNo || ""} · ${dd < 0 ? `vencido há ${Math.abs(dd)} d` : `vence em ${dd} d`}${d.pri === "High" ? " · prioridade alta" : ""}`.trim(), jobTipo: d.jobType || "", jobNo: d.jobNo || "", sortDias: dd });
     });
     const F = tmFailures || FR_EMPTY;
     frGaps(F, hoje).filter((g) => g.noJob).forEach((g) => {
       const ref = "F:" + g.r.no; if (mats.has(ref)) return;
-      out.push({ key: "V:" + ref, refKey: ref, src: "V", id: ref, origem: "Failure Report", nome: g.r.name || g.r.no, area: g.r.department || "", empresa: "", plano: "", impacto: "—", status: "A Executar", material: false, po: "", decs: [], decisao: "", duracaoH: "", analise: "", pc: "", ordem: 0, ini: "", fim: "", conf: false, linked: null, execs: [],
+      out.push({ key: "V:" + ref, refKey: ref, src: "V", id: ref, cats: [], raw: {}, origem: "Failure Report", nome: g.r.name || g.r.no, area: g.r.department || "", empresa: "", plano: "", impacto: "—", status: "A Executar", material: false, po: "", decs: [], decisao: "", duracaoH: "", analise: "", pc: "", ordem: 0, ini: "", fim: "", conf: false, linked: null, execs: [],
         info: `${g.r.no} · aberto há ${g.dias ?? "?"} d · sem job${g.noAct ? " · sem action" : ""}${g.noOrd ? " · sem order" : ""}`, jobTipo: "", jobNo: "", sortDias: -(g.dias || 0), desc: g.r.description || "" });
     });
     return out.sort((a, b) => a.sortDias - b.sortDias);
   }, [tmDue, tmFailures, planningItems, hoje]);
   const rows = useMemo(() => [
     ...virtuais,
-    ...planningItems.map((p) => ({ key: "M:" + p.id, src: "M", id: p.id, cat: p.categoria || "", origem: p.origem || "Bordo", nome: p.nome, area: p.departamento || "", empresa: p.empresa || "", plano: p.planoAcao || "", impacto: p.impacto || "Baixo", status: p.status || "A Executar", material: !!p.precisaMaterial, po: p.poMaterial || "", decs: normDecs(p.decisao), decisao: normDecs(p.decisao)[0] || "", duracaoH: p.duracaoH || "", analise: p.analise || "", pc: p.cronoPC || "", ordem: p.cronoOrdem || 0, ini: p.cronoIni || "", fim: p.cronoFim || "", conf: !!p.cronoConf, linked: p.linkedServiceId, execs: execsDe(p) })),
-    ...docagemItems.map((d) => ({ key: "D:" + d.id, src: "D", id: d.id, cat: d.categoria || "Docagem", origem: "DNV", nome: d.nome, area: d.localizacao || "", empresa: d.empresa || "", plano: d.planoAcao || "", impacto: d.impacto || "—", status: d.status || "A Executar", material: !!d.necessitaMaterial, po: d.poRelacionada || "", decs: normDecs(d.decisao), decisao: normDecs(d.decisao)[0] || "", duracaoH: d.duracaoH || "", analise: d.analise || "", pc: d.cronoPC || "", ordem: d.cronoOrdem || 0, ini: d.cronoIni || "", fim: d.cronoFim || "", conf: !!d.cronoConf, linked: d.linkedServiceId, execs: execsDe(d) })),
+    ...planningItems.map((p) => ({ key: "M:" + p.id, src: "M", id: p.id, cats: catsDe(p.categoria, false), raw: p, origem: p.origem || "Bordo", nome: p.nome, area: p.departamento || "", empresa: p.empresa || "", plano: p.planoAcao || "", impacto: p.impacto || "Baixo", status: p.status || "A Executar", material: !!p.precisaMaterial, po: p.poMaterial || "", decs: normDecs(p.decisao), decisao: normDecs(p.decisao)[0] || "", duracaoH: p.duracaoH || "", analise: p.analise || "", pc: p.cronoPC || "", ordem: p.cronoOrdem || 0, ini: p.cronoIni || "", fim: p.cronoFim || "", conf: !!p.cronoConf, linked: p.linkedServiceId, execs: execsDe(p) })),
+    ...docagemItems.map((d) => ({ key: "D:" + d.id, src: "D", id: d.id, cats: catsDe(d.categoria, true), raw: d, origem: "DNV", nome: d.nome, area: d.localizacao || "", empresa: d.empresa || "", plano: d.planoAcao || "", impacto: d.impacto || "—", status: d.status || "A Executar", material: !!d.necessitaMaterial, po: d.poRelacionada || "", decs: normDecs(d.decisao), decisao: normDecs(d.decisao)[0] || "", duracaoH: d.duracaoH || "", analise: d.analise || "", pc: d.cronoPC || "", ordem: d.cronoOrdem || 0, ini: d.cronoIni || "", fim: d.cronoFim || "", conf: !!d.cronoConf, linked: d.linkedServiceId, execs: execsDe(d) })),
   ], [planningItems, docagemItems, virtuais]);
   const MAPA_M = { area: "departamento", plano: "planoAcao", material: "precisaMaterial", po: "poMaterial", ini: "cronoIni", fim: "cronoFim", pc: "cronoPC", ordem: "cronoOrdem", conf: "cronoConf", decisao: "decisao", duracaoH: "duracaoH", analise: "analise", origem: "origem" };
   const MAPA_D = { area: "localizacao", plano: "planoAcao", material: "necessitaMaterial", po: "poRelacionada", ini: "cronoIni", fim: "cronoFim", pc: "cronoPC", ordem: "cronoOrdem", conf: "cronoConf", decisao: "decisao", duracaoH: "duracaoH", analise: "analise" };
@@ -5710,20 +5721,19 @@ function FunilManutencaoView({ tmDue, tmFailures, stage, setStage, planningItems
 
   /* ---------- filtros comuns ---------- */
   const [f, setF] = useState({ busca: "", origens: [], dec: "Todas", area: "", sit: "Em aberto", cat: "Todas" });
-  const [subMapa, setSubMapa] = useState("todos");
-  const sitOk = (r) => f.sit === "Todos" || (f.sit === "Concluídos" ? r.status === "Concluído" : f.sit === "Cancelados" ? r.status === "Cancelado" : funilAberto(r));
+    const sitOk = (r) => f.sit === "Todos" || (f.sit === "Concluídos" ? r.status === "Concluído" : f.sit === "Cancelados" ? r.status === "Cancelado" : funilAberto(r));
   const ordO = (o) => { const i = FUNIL_ORIGENS.indexOf(o); return i < 0 ? 99 : i; };
-  const lista = rows.filter((r) => sitOk(r) && (!f.origens.length || f.origens.includes(r.origem)) && (f.cat === "Todas" || (f.cat === "Sem categoria" ? !r.cat : r.cat === f.cat)) && (f.dec === "Todas" || (f.dec === "Sem decisão" ? !r.decs.length : r.decs.includes(f.dec))) && (!f.busca || norm(`${r.nome} ${r.area} ${r.empresa} ${r.plano}`).includes(norm(f.busca))));
+  const lista = rows.filter((r) => sitOk(r) && (!f.origens.length || f.origens.includes(r.origem)) && (f.cat === "Todas" || (f.cat === "Sem categoria" ? !r.cats.length : r.cats.includes(f.cat))) && (f.dec === "Todas" || (f.dec === "Sem decisão" ? !r.decs.length : r.decs.includes(f.dec))) && (!f.busca || norm(`${r.nome} ${r.area} ${r.empresa} ${r.plano}`).includes(norm(f.busca))));
   lista.sort((a, b) => ordO(a.origem) - ordO(b.origem));
-  const nDoc = rows.filter((r) => r.cat === "Docagem" && funilAberto(r)).length;
-  const listaMapa = subMapa === "docagem" ? lista.filter((r) => r.cat === "Docagem") : lista;
+  const nDoc = rows.filter((r) => r.cats.includes("Docagem") && funilAberto(r)).length;
+  const listaDoc = lista.filter((r) => r.cats.includes("Docagem"));
   const exportarTabela = () => {
     const ordO2 = (o) => { const i = FUNIL_ORIGENS.indexOf(o); return i < 0 ? 99 : i; };
     const dtf = (v) => (v ? String(v).replace("T", " ") : "");
     const linhas = [...rows].sort((a, b) => ordO2(a.origem) - ordO2(b.origem)).map((r) => {
       const ex = r.execs || [];
       return {
-        "Origem": r.origem, "Categoria": r.cat || "", "Item": r.nome, "Área": r.area || "", "Empresa": r.empresa || "", "Plano de ação": r.plano || "", "Detalhe": r.info || "",
+        "Origem": r.origem, "Categoria": (r.cats || []).join(" + "), "Item": r.nome, "Área": r.area || "", "Empresa": r.empresa || "", "Plano de ação": r.plano || "", "Detalhe": r.info || "",
         "Impacto": r.impacto === "—" ? "" : r.impacto, "Status": r.status || "", "Decisão": (r.decs || []).join(" + "),
         "Duração (h)": durEfH(r.decs || [], r.duracaoH) || "", "Precisa de material": r.material ? "Sim" : "Não", "PO": r.po || "", "Análise": r.analise || "",
         "Port Call(s)": ex.map((e) => (e.pc ? portCallLabel(e.pc) : "")).filter(Boolean).join(" | "),
@@ -5763,20 +5773,75 @@ function FunilManutencaoView({ tmDue, tmFailures, stage, setStage, planningItems
   const cab = (
     <div className="g-flex" style={{ gap: 10, flexWrap: "wrap", marginBottom: 14 }}>
       {passo(1, "mapa", "Mapeamento total", `${abertos.length} itens em aberto (Mapeados + DNV)`)}
-      {passo(2, "analise", "Análise do porto", `${nSem} sem decisão · ${nPorto} no Porto`)}
+      {passo(2, "analise", "Análise", `${nSem} sem decisão · ${nPorto} no Porto`)}
       {passo(3, "crono", "Cronograma", `${nCrono} item(ns) programados · ${nConf} execução(ões) em Serviços`)}
+      {passo(4, "docagem", "Docagem", `${nDoc} item(ns) com categoria Docagem`)}
     </div>
   );
 
   /* ================= ETAPA 1 ================= */
+  const darBaixa = (r) => {
+    const chave = bordoNorm(r.nome);
+    const alvos = rows.filter((x) => funilAberto(x) && bordoNorm(x.nome) === chave);
+    const outros = alvos.filter((x) => x.key !== r.key);
+    if (outros.length && !window.confirm(`Existe(m) ${outros.length} item(ns) com o mesmo nome (${[...new Set(outros.map((x) => x.origem))].join(", ")}). Dar baixa em todos (${alvos.length}) de uma vez?\n\nOK = dar baixa em todos · Cancelar = só neste`)) { set(r, { status: "Concluído", baixaEm: todayISO() }); return; }
+    alvos.forEach((x) => set(x, { status: "Concluído", baixaEm: todayISO() }));
+  };
+  const painelMapa = (titulo, lst) => (
+    <div className="g-panel">
+      <div className="g-panel-head"><span className="g-panel-title">{titulo} ({lst.length})</span></div>
+      <div className="g-table-wrap" style={{ maxHeight: 620, overflow: "auto" }}>
+        <table className="g-table tbl-modern g-editavel">
+          <thead><tr><th style={{ minWidth: 220 }}>Manutenção</th><th>Origem</th><th style={{ minWidth: 150 }}>Categoria</th><th style={{ minWidth: 130 }}>Área / localização</th><th style={{ minWidth: 120 }}>Empresa</th><th style={{ minWidth: 240 }}>Plano de ação</th><th>Impacto</th><th>Material?</th><th>Status</th><th></th></tr></thead>
+          <tbody>
+            {lst.length === 0 && <tr><td colSpan={10} className="g-muted" style={{ textAlign: "center", padding: 18 }}>Nada mapeado com esse filtro.</td></tr>}
+            {lst.map((r) => {
+              const w = r.raw || {};
+              const camp = (lbl, val, k, tipo, w2) => (<div className="g-field" style={{ minWidth: w2 || 120 }}><label style={{ fontSize: 10.5 }}>{lbl}</label><BufInput style={inp} type={tipo || "text"} value={val || ""} onChange={(e) => set(r, { [k]: e.target.value })} /></div>);
+              return (
+                <React.Fragment key={r.refKey || r.key}>
+                  <tr className="g-row tbl-row">
+                    <td><TextoAuto style={inp} value={r.nome} onChange={(v) => set(r, { nome: v })} />{r.info && <div className="g-muted" style={{ fontSize: 10.5, marginTop: 2 }}>{r.info}</div>}</td>
+                    <td>{r.src !== "D" ? <select style={inp} value={r.origem} onChange={(e) => set(r, { origem: e.target.value })}>{FUNIL_ORIGENS.filter((o) => o !== "DNV").map((o) => <option key={o}>{o}</option>)}</select> : <span className="tbl-chip">DNV</span>}</td>
+                    <td><ChipsLista valores={r.cats} opcoes={FUNIL_CATEGORIAS} vazio onChange={(v) => set(r, { categoria: v })} /></td>
+                    <td><TextoAuto style={inp} value={r.area} onChange={(v) => set(r, { area: v })} /></td>
+                    <td><TextoAuto style={inp} value={r.empresa} onChange={(v) => set(r, { empresa: v })} /></td>
+                    <td><TextoAuto style={{ ...inp, borderColor: String(r.plano).trim() ? undefined : "var(--warn)" }} value={r.plano} onChange={(v) => set(r, { plano: v })} placeholder="o que será feito" /></td>
+                    <td>{r.src !== "D" ? <select style={inp} value={r.impacto === "—" ? "Médio" : r.impacto} onChange={(e) => set(r, { impacto: e.target.value })}>{IMPACT_LEVELS.map((o) => <option key={o}>{o}</option>)}</select> : <span className="g-muted">—</span>}</td>
+                    <td><select style={{ ...inp, minWidth: 64, fontWeight: 700, color: r.material ? "var(--warn)" : undefined }} value={r.material ? "Sim" : "Não"} onChange={(e) => set(r, { material: e.target.value === "Sim" })}><option>Não</option><option>Sim</option></select></td>
+                    <td><select style={inp} value={r.status} onChange={(e) => set(r, { status: e.target.value })}>{PLAN_STATUS.map((o) => <option key={o}>{o}</option>)}</select></td>
+                    <td style={{ whiteSpace: "nowrap" }}>{funilAberto(r) && <span className="g-btn ghost" title="Dar baixa (concluir) — vale para todas as categorias e para itens com o mesmo nome" onClick={() => darBaixa(r)}>✓ Baixa</span>}<span className="g-btn ghost danger" title="Excluir" onClick={() => apagar(r)}><Trash2 size={13} /></span></td>
+                  </tr>
+                  {r.material && (
+                    <tr className="g-row">
+                      <td colSpan={10} style={{ background: "rgba(245,158,11,.07)", padding: "8px 14px" }}>
+                        <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "end" }}>
+                          <b style={{ fontSize: 12, alignSelf: "center" }}>Material:</b>
+                          {camp("GNSI", w.matGnsi, "matGnsi")}{camp("Data criação GNSI", w.matGnsiData, "matGnsiData", "date", 140)}
+                          {camp("RC", w.matRc, "matRc")}{camp("Data criação RC", w.matRcData, "matRcData", "date", 140)}
+                          {camp("PO", r.po, "po")}{camp("Data criação PO", w.matPoData, "matPoData", "date", 140)}
+                          <div className="g-field" style={{ width: 150 }}><label style={{ fontSize: 10.5 }}>Cadeia de aprovação (nº de pessoas)</label><BufInput style={inp} type="number" min="0" step="1" value={w.matAprov ?? ""} onChange={(e) => set(r, { matAprov: e.target.value === "" ? "" : Math.max(0, Number(e.target.value)) })} /></div>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+
   const [nv, setNv] = useState({ cat: "", nome: "", origem: "Bordo", area: "", empresa: "", plano: "", impacto: "Médio" });
   const [msg, setMsg] = useState("");
   const adicionar = () => {
     if (!nv.nome.trim()) { setMsg("Escreva o nome da manutenção."); setTimeout(() => setMsg(""), 3000); return; }
     if (nv.origem === "DNV") {
-      setDocagemItems((r) => [...r, { id: uid("DOC"), nome: nv.nome.trim(), localizacao: nv.area, tipoPeriodo: "", empresa: nv.empresa, planoAcao: nv.plano, necessitaMaterial: false, poRelacionada: "", previsaoExecucao: "", dataConclusao: "", status: "A Executar", linkedServiceId: null, categoria: nv.cat || "Docagem" }]);
+      setDocagemItems((r) => [...r, { id: uid("DOC"), nome: nv.nome.trim(), localizacao: nv.area, tipoPeriodo: "", empresa: nv.empresa, planoAcao: nv.plano, necessitaMaterial: false, poRelacionada: "", previsaoExecucao: "", dataConclusao: "", status: "A Executar", linkedServiceId: null, categoria: nv.cat ? [nv.cat] : ["Docagem"] }]);
     } else {
-      setPlanningItems((r) => [...r, { id: uid("PLAN"), nome: nv.nome.trim(), departamento: nv.area, empresa: nv.empresa, descricaoProblema: "", planoAcao: nv.plano, rc: "", obs: "", status: "A Executar", precisaMaterial: false, materialNecessario: "", poMaterial: "", impacto: nv.impacto, dataExecucao: "", linkedServiceId: null, jobTipo: "", jobNo: "", justificativa: "", origem: nv.origem, categoria: nv.cat || (subMapa === "docagem" ? "Docagem" : "") }]);
+      setPlanningItems((r) => [...r, { id: uid("PLAN"), nome: nv.nome.trim(), departamento: nv.area, empresa: nv.empresa, descricaoProblema: "", planoAcao: nv.plano, rc: "", obs: "", status: "A Executar", precisaMaterial: false, materialNecessario: "", poMaterial: "", impacto: nv.impacto, dataExecucao: "", linkedServiceId: null, jobTipo: "", jobNo: "", justificativa: "", origem: nv.origem, categoria: nv.cat ? [nv.cat] : (stage === "docagem" ? ["Docagem"] : []) }]);
     }
     setNv((p) => ({ ...p, nome: "", plano: "" })); setMsg("Adicionado à lista."); setTimeout(() => setMsg(""), 2500);
   };
@@ -5821,16 +5886,21 @@ function FunilManutencaoView({ tmDue, tmFailures, stage, setStage, planningItems
           const status = achar(PLAN_STATUS, g(row, "Status"), "A Executar");
           const decisao = g(row, "Decisão").split(/[,;/]/).map((x) => achar(FUNIL_DECISOES, x.trim(), "")).filter(Boolean);
           const dur = Number(String(g(row, "Duração (h)")).replace(",", ".")); const mat = nn(g(row, "Precisa de material")) === "sim";
-          const categoria = achar(FUNIL_CATEGORIAS, g(row, "Categoria"), "");
-          const base = { nome, ...(categoria ? { categoria } : {}), empresa: g(row, "Empresa"), planoAcao: g(row, "Plano de ação"), status, decisao, ...(dur > 0 ? { duracaoH: dur } : {}) };
+          const categoria = g(row, "Categoria").split(/[,;/+]/).map((x) => achar(FUNIL_CATEGORIAS, x.trim(), "")).filter(Boolean);
+          const base = { nome, ...(categoria.length ? { categoria } : {}), empresa: g(row, "Empresa"), planoAcao: g(row, "Plano de ação"), status, decisao, ...(dur > 0 ? { duracaoH: dur } : {}) };
           if (origem === "DNV") novosD.push({ id: uid("DOC"), ...base, localizacao: g(row, "Área / Localização"), tipoPeriodo: "", necessitaMaterial: mat, poRelacionada: "", previsaoExecucao: "", dataConclusao: "", linkedServiceId: null });
           else novosM.push({ id: uid("PLAN"), ...base, origem, departamento: g(row, "Área / Localização"), descricaoProblema: "", rc: g(row, "RC"), obs: g(row, "Observação"), precisaMaterial: mat, materialNecessario: g(row, "Material necessário"), poMaterial: "", impacto: achar(IMPACT_LEVELS, g(row, "Impacto"), "Baixo"), dataExecucao: "", linkedServiceId: null, jobTipo: "", jobNo: "", justificativa: "" });
         });
-        if (!novosM.length && !novosD.length) { alert(`Nada para importar. Duplicados ignorados: ${dup}. Linhas sem nome: ${vazio}.`); return; }
+        const nomesPlan = new Set(json.map((row) => nn(g(row, "Manutenção"))).filter(Boolean));
+        const ausentes = [...planningItems.filter((x) => !x.refKey), ...docagemItems].filter((x) => funilAberto({ status: x.status || "A Executar" }) && !nomesPlan.has(nn(x.nome)));
+        if (!novosM.length && !novosD.length && !ausentes.length) { alert(`Nada para importar. Duplicados ignorados: ${dup}. Linhas sem nome: ${vazio}.`); return; }
         if (!window.confirm(`Importar ${novosM.length + novosD.length} item(ns)? Duplicados ignorados: ${dup}. Linhas sem nome: ${vazio}.`)) return;
-        if (novosM.length) setPlanningItems((r) => [...r, ...novosM]);
-        if (novosD.length) setDocagemItems((r) => [...r, ...novosD]);
-        setMsg(`${novosM.length + novosD.length} item(ns) importado(s).`); setTimeout(() => setMsg(""), 4000);
+        let excluir = false;
+        if (ausentes.length) excluir = window.confirm(`${ausentes.length} item(ns) em aberto NÃO constam mais nesta planilha:\n\n${ausentes.slice(0, 12).map((x) => "• " + x.nome).join("\n")}${ausentes.length > 12 ? `\n… e mais ${ausentes.length - 12}` : ""}\n\nOK = EXCLUIR de fato esses itens\nCancelar = MANTER (repetir) como estão`);
+        const idsAus = new Set(excluir ? ausentes.map((x) => x.id) : []);
+        if (novosM.length || idsAus.size) setPlanningItems((r) => [...r.filter((x) => !idsAus.has(x.id)), ...novosM]);
+        if (novosD.length || idsAus.size) setDocagemItems((r) => [...r.filter((x) => !idsAus.has(x.id)), ...novosD]);
+        setMsg(`${novosM.length + novosD.length} item(ns) importado(s)${idsAus.size ? ` · ${idsAus.size} excluído(s)` : ""}.`); setTimeout(() => setMsg(""), 4000);
       } catch (err) { alert("Não consegui ler a planilha. Use o modelo de importação."); }
     };
     reader.readAsArrayBuffer(file);
@@ -5868,36 +5938,15 @@ function FunilManutencaoView({ tmDue, tmFailures, stage, setStage, planningItems
         {bigKpi("Sem empresa", abertos.filter((r) => !String(r.empresa).trim()).length, "var(--text-dim)", AlertTriangle)}
       </div>
       {filtros(false)}
-      <div className="g-panel">
-        <div className="g-panel-head" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <span className="g-panel-title">{subMapa === "docagem" ? "Itens de Docagem" : "Mapeamento total"} ({listaMapa.length})</span>
-          <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-            <button className={`g-btn g-keep ${subMapa === "todos" ? "primary" : ""}`} onClick={() => setSubMapa("todos")}>Mapeamento total</button>
-            <button className={`g-btn g-keep ${subMapa === "docagem" ? "primary" : ""}`} onClick={() => setSubMapa("docagem")}>Docagem ({nDoc})</button>
-          </span>
-        </div>
-        <div className="g-table-wrap" style={{ maxHeight: 620, overflow: "auto" }}>
-          <table className="g-table tbl-modern g-editavel">
-            <thead><tr><th style={{ minWidth: 220 }}>Manutenção</th><th>Origem</th><th style={{ minWidth: 120 }}>Categoria</th><th style={{ minWidth: 130 }}>Área / localização</th><th style={{ minWidth: 120 }}>Empresa</th><th style={{ minWidth: 240 }}>Plano de ação</th><th>Impacto</th><th>Status</th><th></th></tr></thead>
-            <tbody>
-              {listaMapa.length === 0 && <tr><td colSpan={9} className="g-muted" style={{ textAlign: "center", padding: 18 }}>Nada mapeado com esse filtro.</td></tr>}
-              {listaMapa.map((r) => (
-                <tr className="g-row tbl-row" key={r.refKey || r.key}>
-                  <td><TextoAuto style={inp} value={r.nome} onChange={(v) => set(r, { nome: v })} />{r.info && <div className="g-muted" style={{ fontSize: 10.5, marginTop: 2 }}>{r.info}</div>}</td>
-                  <td>{r.src !== "D" ? <select style={inp} value={r.origem} onChange={(e) => set(r, { origem: e.target.value })}>{FUNIL_ORIGENS.filter((o) => o !== "DNV").map((o) => <option key={o}>{o}</option>)}</select> : <span className="tbl-chip">DNV</span>}</td>
-                  <td><select style={{ ...inp, borderColor: r.cat ? undefined : "var(--warn)" }} value={r.cat || ""} onChange={(e) => set(r, { categoria: e.target.value })}><option value="">— definir —</option>{FUNIL_CATEGORIAS.map((o) => <option key={o}>{o}</option>)}</select></td>
-                  <td><TextoAuto style={inp} value={r.area} onChange={(v) => set(r, { area: v })} /></td>
-                  <td><TextoAuto style={inp} value={r.empresa} onChange={(v) => set(r, { empresa: v })} /></td>
-                  <td><TextoAuto style={{ ...inp, borderColor: String(r.plano).trim() ? undefined : "var(--warn)" }} value={r.plano} onChange={(v) => set(r, { plano: v })} placeholder="o que será feito" /></td>
-                  <td>{r.src !== "D" ? <select style={inp} value={r.impacto === "—" ? "Médio" : r.impacto} onChange={(e) => set(r, { impacto: e.target.value })}>{IMPACT_LEVELS.map((o) => <option key={o}>{o}</option>)}</select> : <span className="g-muted">—</span>}</td>
-                  <td><select style={inp} value={r.status} onChange={(e) => set(r, { status: e.target.value })}>{PLAN_STATUS.map((o) => <option key={o}>{o}</option>)}</select></td>
-                  <td><span className="g-btn ghost danger" title="Excluir" onClick={() => apagar(r)}><Trash2 size={13} /></span></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      {painelMapa("Mapeamento total", lista)}
+    </>
+  );
+
+  const etapaDoc = (
+    <>
+      <div className="g-alert" style={{ background: "rgba(139,92,246,0.08)", borderColor: "rgba(139,92,246,0.35)", color: "var(--accent)" }}><div>Aqui ficam os itens do Mapeamento total com a categoria <strong>Docagem</strong> (de qualquer origem). Para dar baixa use <strong>✓ Baixa</strong>: o item conclui em todas as categorias e, se houver outro item com o mesmo nome (ex.: TM Master e DNV), o sistema oferece concluir todos juntos.</div></div>
+      {filtros(false)}
+      {painelMapa("Itens de Docagem", listaDoc)}
     </>
   );
 
@@ -5905,7 +5954,7 @@ function FunilManutencaoView({ tmDue, tmFailures, stage, setStage, planningItems
   const etapa2 = (
     <>
       <div className="g-alert" style={{ background: "rgba(37,104,160,0.08)", borderColor: "rgba(37,104,160,0.35)", color: "var(--accent)" }}><div>
-        Para cada item mapeado, decida <strong>onde</strong> será feito (pode marcar <strong>mais de uma</strong> decisão): <strong>Porto, Em Operação, Parada Técnica, Docagem</strong> ou <strong>Aguardando Material</strong>. No Cronograma você monta um cronograma para cada decisão (ou várias juntas). Informe a duração estimada e se depende de material — isso evita agendar o que não dá para executar.
+        Para cada item mapeado, decida <strong>onde</strong> será feito (pode marcar <strong>mais de uma</strong> decisão): <strong>Porto, Em Operação, Parada Técnica, Docagem</strong> ou <strong>Aguardando Material</strong>. No Cronograma você monta um cronograma para cada decisão (ou várias juntas). Informe a duração estimada. (Material, GNSI, RC e PO são preenchidos no Mapeamento total.)
       </div></div>
       <div className="g-kpi-row" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))" }}>
         {bigKpi("Sem decisão", nSem, nSem ? "var(--warn)" : "var(--ok)", AlertTriangle)}
@@ -5913,27 +5962,24 @@ function FunilManutencaoView({ tmDue, tmFailures, stage, setStage, planningItems
       </div>
       {filtros(true)}
       <div className="g-panel">
-        <div className="g-panel-head"><span className="g-panel-title">Análise — o que pode ser feito no porto ({lista.length})</span></div>
+        <div className="g-panel-head"><span className="g-panel-title">Análise ({lista.length})</span></div>
         <div className="g-table-wrap" style={{ maxHeight: 620, overflow: "auto" }}>
           <table className="g-table tbl-modern">
-            <thead><tr><th style={{ minWidth: 200 }}>Manutenção</th><th>Origem</th><th style={{ minWidth: 200 }}>Plano de ação</th><th style={{ minWidth: 140 }}>Empresa</th><th style={{ minWidth: 150 }}>Decisão</th><th style={{ minWidth: 80 }}>Duração (h)</th><th>Material?</th><th style={{ minWidth: 90 }}>PO</th><th style={{ minWidth: 200 }}>Análise / observação</th></tr></thead>
+            <thead><tr><th style={{ minWidth: 200 }}>Manutenção</th><th>Origem</th><th style={{ minWidth: 200 }}>Plano de ação</th><th style={{ minWidth: 140 }}>Empresa</th><th style={{ minWidth: 150 }}>Decisão</th><th style={{ minWidth: 80 }}>Duração (h)</th><th style={{ minWidth: 200 }}>Análise / observação</th></tr></thead>
             <tbody>
-              {lista.length === 0 && <tr><td colSpan={9} className="g-muted" style={{ textAlign: "center", padding: 18 }}>Nada para analisar com esse filtro.</td></tr>}
+              {lista.length === 0 && <tr><td colSpan={7} className="g-muted" style={{ textAlign: "center", padding: 18 }}>Nada para analisar com esse filtro.</td></tr>}
               {lista.map((r) => {
-                const semPo = r.material && !String(r.po).trim();
                 return (
                   <tr className="g-row tbl-row" key={r.refKey || r.key} style={{ "--c": r.decisao ? FUNIL_DEC_COR[r.decisao] : "var(--warn)" }}>
                     <td><b>{r.nome}</b><div className="g-muted" style={{ fontSize: 11 }}>{r.area || "—"}{r.info ? ` · ${r.info}` : ""}</div></td>
                     <td><span className="tbl-chip">{r.origem}</span></td>
                     <td style={{ whiteSpace: "normal", fontSize: 12 }}>{r.plano || <span className="g-muted">sem plano</span>}</td>
                     <td><input style={inp} value={r.empresa} onChange={(e) => set(r, { empresa: e.target.value })} /></td>
-                    <td><div style={{ display: "flex", flexWrap: "wrap", gap: 4, minWidth: 150 }}>{FUNIL_DECISOES.map((o) => { const on = r.decs.includes(o); return <button key={o} type="button" onClick={() => set(r, { decisao: on ? r.decs.filter((x) => x !== o) : [...r.decs, o] })} style={{ cursor: "pointer", fontSize: 10.5, fontWeight: 600, padding: "2px 7px", borderRadius: 10, border: `1px solid ${FUNIL_DEC_COR[o]}`, background: on ? FUNIL_DEC_COR[o] : "transparent", color: on ? "#fff" : FUNIL_DEC_COR[o] }}>{o}</button>; })}{!r.decs.length && <span style={{ color: "var(--warn)", fontSize: 10.5 }}>— decidir —</span>}</div></td>
+                    <td><ChipsLista valores={r.decs} opcoes={FUNIL_DECISOES} cores={FUNIL_DEC_COR} vazio placeholder="— escolher decisão —" onChange={(v) => set(r, { decisao: v })} /></td>
                     <td>{r.decs.includes("Em Operação")
                       ? <div style={{ display: "flex", alignItems: "center", gap: 4 }}><input style={inp} type="number" min="1" step="1" title="Em Operação: duração em dias (padrão 14)" value={Number(r.duracaoH) > 0 ? Math.round(Number(r.duracaoH) / 24 * 100) / 100 : 14} onChange={(e) => set(r, { duracaoH: e.target.value === "" ? "" : Number(e.target.value) * 24 })} /><span style={{ fontSize: 10.5 }}>dias</span></div>
                       : <input style={inp} type="number" min="0" step="0.5" value={r.duracaoH} onChange={(e) => set(r, { duracaoH: e.target.value })} />}</td>
-                    <td style={{ textAlign: "center" }}><input type="checkbox" checked={r.material} onChange={(e) => set(r, { material: e.target.checked })} /></td>
-                    <td><input style={{ ...inp, borderColor: semPo ? "var(--crit)" : undefined }} value={r.po} onChange={(e) => set(r, { po: e.target.value })} placeholder={r.material ? "PO" : "—"} /></td>
-                    <td><input style={inp} value={r.analise} onChange={(e) => set(r, { analise: e.target.value })} />{semPo && r.decs.includes("Porto") && <div style={{ color: "var(--crit)", fontSize: 10.5 }}>precisa de material e ainda não tem PO</div>}</td>
+                    <td><input style={inp} value={r.analise} onChange={(e) => set(r, { analise: e.target.value })} /></td>
                   </tr>
                 );
               })}
@@ -6186,7 +6232,7 @@ function FunilManutencaoView({ tmDue, tmFailures, stage, setStage, planningItems
   return (
     <>
       {cab}
-      {stage === "mapa" ? etapa1 : stage === "analise" ? etapa2 : etapa3}
+      {stage === "mapa" ? etapa1 : stage === "analise" ? etapa2 : stage === "docagem" ? etapaDoc : etapa3}
     </>
   );
 }
