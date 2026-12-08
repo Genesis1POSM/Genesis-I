@@ -5738,7 +5738,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
         "Manutenção": r.nome, "Origem": r.origem, "Categoria": (r.cats || []).join(", "), "Área / localização": r.area || "", "Empresa": r.empresa || "", "Plano de ação": r.plano || "",
         "Impacto": r.impacto === "—" ? "" : r.impacto, "Material?": r.material ? "Sim" : "Não",
         "GNSI": w.matGnsi || "", "Criação GNSI": br(w.matGnsiData), "RC": w.matRc || "", "Criação RC": br(w.matRcData), "PO": r.po || "", "Criação PO": br(w.matPoData),
-        "Aprovadores (nome)": ap.map((a) => a.nome || "").join("; "), "Data aprovação": ap.map((a) => br(a.data)).join("; "), "Status": r.status || "",
+        "Aprovadores (nome)": ap.map((a) => a.nome || "").join("; "), "Data aprovação": ap.map((a) => br(a.data)).join("; "), "Status": r.status || "", "ID (não alterar)": r.src === "V" ? "" : r.id,
       };
     });
     const dtf = (v) => (v ? String(v).replace("T", " ") : "");
@@ -5752,8 +5752,8 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       };
     });
     const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.json_to_sheet(mapa.length ? mapa : [{ "—": "Sem itens" }], { header: MAPA_COLS });
-    ws["!cols"] = [40, 14, 22, 20, 18, 40, 10, 10, 12, 13, 12, 13, 12, 13, 32, 24, 14].map((w) => ({ wch: w }));
+    const ws = XLSX.utils.json_to_sheet(mapa.length ? mapa : [{ "—": "Sem itens" }], { header: [...MAPA_COLS, "ID (não alterar)"] });
+    ws["!cols"] = [40, 14, 22, 20, 18, 40, 10, 10, 12, 13, 12, 13, 12, 13, 32, 24, 14, 16].map((w) => ({ wch: w }));
     XLSX.utils.book_append_sheet(wb, ws, "Mapeamento");
     const ws2 = XLSX.utils.json_to_sheet(extra.length ? extra : [{ "—": "Sem itens" }]);
     ws2["!cols"] = [40, 14, 34, 28, 11, 34, 30, 18, 18, 14, 14].map((w) => ({ wch: w }));
@@ -5870,7 +5870,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([ex], { header: MAPA_COLS }), "Mapeamento");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
       ["Coluna", "Valores aceitos"],
-      ["Manutenção", "Obrigatório. Itens com nome já existente no mapeamento são ignorados (sem duplicar)."],
+      ["Manutenção", "Obrigatório. Itens que já existem (mesmo ID ou mesmo nome) são ATUALIZADOS com o que estiver na planilha. Para trocar o nome de um item existente, mantenha a coluna ID (não alterar) do arquivo exportado."],
       ["Origem", FUNIL_ORIGENS.join(" / ") + " (vazio = Bordo). DNV vai para a lista de docagem."],
       ["Categoria", FUNIL_CATEGORIAS.join(" / ") + " (pode colocar mais de uma, separadas por vírgula)."],
       ["Área / localização", "Texto livre"], ["Empresa", "Texto livre"], ["Plano de ação", "Texto livre"],
@@ -5894,35 +5894,82 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
         const nn = (t) => String(t || "").toLowerCase().replace(/–/g, "-").split(/\s+/).filter(Boolean).join(" ");
         const g = (row, ...cs) => { const m = row.__m || (row.__m = Object.fromEntries(Object.keys(row).map((k) => [nn(k), row[k]]))); for (const c of cs) { const v = m[nn(c)]; if (v !== undefined && String(v).trim() !== "") return String(v).trim(); } return ""; };
         const dtIso = (v) => { const t = String(v || "").trim(); if (!t) return ""; if (/^\d{4,6}(\.\d+)?$/.test(t) && Number(t) > 20000) { const d = new Date(Math.round((Number(t) - 25569) * 86400000)); return d.toISOString().slice(0, 10); } const m = t.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/); if (m) return `${m[3].length === 2 ? "20" + m[3] : m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`; return /^\d{4}-\d{2}-\d{2}/.test(t) ? t.slice(0, 10) : ""; };
-        const vistos = new Set([...planningItems, ...docagemItems].map((x) => nn(x.nome)));
+        const todos = [...planningItems.map((x) => ({ k: "M", x })), ...docagemItems.map((x) => ({ k: "D", x }))];
+        const porId = new Map(todos.map((t) => [String(t.x.id), t])), porNome = new Map(); todos.forEach((t) => { if (!porNome.has(nn(t.x.nome))) porNome.set(nn(t.x.nome), t); });
+        const casados = new Set(), vistos = new Set();
         const achar = (lista, v, pad) => lista.find((o) => nn(o) === nn(v)) || pad;
         const novosM = [], novosD = []; let dup = 0, vazio = 0;
+        const upd = new Map(); /* id -> {k, x, g} */
+        const tem = (row, ...cs) => { const m = row.__m || (g(row, "x"), row.__m); return cs.some((c) => nn(c) in m); };
         json.forEach((row) => {
           const nome = g(row, "Manutenção"); if (!nome) { vazio++; return; }
-          if (vistos.has(nn(nome))) { dup++; return; }
-          vistos.add(nn(nome));
-          const origem = achar(FUNIL_ORIGENS, nn(g(row, "Origem")) === "due" ? "TM Master" : g(row, "Origem"), "Bordo");
+          const idv = g(row, "ID (não alterar)", "ID");
+          const ex = (idv && porId.get(idv)) || porNome.get(nn(nome));
+          const origemTxt = nn(g(row, "Origem")) === "due" ? "TM Master" : g(row, "Origem");
+          const origem = achar(FUNIL_ORIGENS, origemTxt, "Bordo");
           const status = achar(PLAN_STATUS, g(row, "Status"), "A Executar");
           const decisao = g(row, "Decisão", "Decisao").split(/[,;/]/).map((x) => achar(FUNIL_DECISOES, x.trim(), "")).filter(Boolean);
           const dur = Number(String(g(row, "Duração (h)")).replace(",", "."));
-          const mx = { matGnsi: g(row, "GNSI"), matGnsiData: dtIso(g(row, "Criação GNSI")), matRc: g(row, "RC"), matRcData: dtIso(g(row, "Criação RC")), matPoData: dtIso(g(row, "Criação PO")), matAprovs: (() => { const ns = g(row, "Aprovadores (nome)", "Aprovadores").split(/[;\n]/).map((x) => x.trim()); const ds = g(row, "Data aprovação").split(/[;\n]/).map((x) => dtIso(x.trim())); const n = Math.max(ns.filter(Boolean).length ? ns.length : 0, ds.filter(Boolean).length ? ds.length : 0); return Array.from({ length: n }, (_, k) => ({ nome: ns[k] || "", data: ds[k] || "" })); })() };
+          const aprovs = (() => { const ns = g(row, "Aprovadores (nome)", "Aprovadores").split(/[;\n]/).map((x) => x.trim()); const ds = g(row, "Data aprovação").split(/[;\n]/).map((x) => dtIso(x.trim())); const n = Math.max(ns.filter(Boolean).length ? ns.length : 0, ds.filter(Boolean).length ? ds.length : 0); return Array.from({ length: n }, (_, k) => ({ nome: ns[k] || "", data: ds[k] || "" })); })();
+          const mx = { matGnsi: g(row, "GNSI"), matGnsiData: dtIso(g(row, "Criação GNSI")), matRc: g(row, "RC"), matRcData: dtIso(g(row, "Criação RC")), matPoData: dtIso(g(row, "Criação PO")), matAprovs: aprovs };
           const poV = g(row, "PO"); const matTxt = nn(g(row, "Material?", "Precisa de material"));
-          const mat = matTxt ? ["sim", "s", "yes"].includes(matTxt) : !!(mx.matGnsi || mx.matRc || poV);
+          const temMatDados = !!(mx.matGnsi || mx.matRc || poV);
+          const mat = matTxt ? ["sim", "s", "yes"].includes(matTxt) : temMatDados;
           const categoria = g(row, "Categoria").split(/[,;/+]/).map((x) => achar(FUNIL_CATEGORIAS, x.trim(), "")).filter(Boolean);
+          if (ex) {
+            const key = String(ex.x.id);
+            if (casados.has(key)) { dup++; return; }
+            casados.add(key);
+            /* só altera as colunas que existem na planilha; célula vazia limpa o campo */
+            const G = {};
+            if (tem(row, "Manutenção")) G.nome = nome;
+            if (origemTxt) G.origem = origem;
+            if (tem(row, "Categoria")) G.categoria = categoria;
+            if (tem(row, "Área / localização")) G.area = g(row, "Área / localização");
+            if (tem(row, "Empresa")) G.empresa = g(row, "Empresa");
+            if (tem(row, "Plano de ação")) G.plano = g(row, "Plano de ação");
+            if (tem(row, "Impacto") && g(row, "Impacto")) G.impacto = achar(IMPACT_LEVELS, g(row, "Impacto"), ex.x.impacto);
+            if (g(row, "Status")) G.status = status;
+            if (matTxt || temMatDados) G.mat = mat;
+            if (tem(row, "GNSI")) G.matGnsi = mx.matGnsi;
+            if (tem(row, "Criação GNSI")) G.matGnsiData = mx.matGnsiData;
+            if (tem(row, "RC")) G.matRc = mx.matRc;
+            if (tem(row, "Criação RC")) G.matRcData = mx.matRcData;
+            if (tem(row, "PO")) G.po = poV;
+            if (tem(row, "Criação PO")) G.matPoData = mx.matPoData;
+            if (tem(row, "Aprovadores (nome)", "Aprovadores", "Data aprovação")) G.matAprovs = aprovs;
+            upd.set(key, { k: ex.k, x: ex.x, G });
+            return;
+          }
+          if (vistos.has(nn(nome))) { dup++; return; }
+          vistos.add(nn(nome));
           const base = { nome, ...(categoria.length ? { categoria } : {}), empresa: g(row, "Empresa"), planoAcao: g(row, "Plano de ação"), status, ...(decisao.length ? { decisao } : {}), ...mx, ...(dur > 0 ? { duracaoH: dur } : {}) };
           if (origem === "DNV") novosD.push({ id: uid("DOC"), ...base, localizacao: g(row, "Área / localização"), tipoPeriodo: "", necessitaMaterial: mat, poRelacionada: poV, previsaoExecucao: "", dataConclusao: "", linkedServiceId: null });
           else novosM.push({ id: uid("PLAN"), ...base, origem, departamento: g(row, "Área / localização"), descricaoProblema: "", rc: g(row, "RC"), obs: g(row, "Observação"), precisaMaterial: mat, materialNecessario: g(row, "Material necessário"), poMaterial: poV, impacto: achar(IMPACT_LEVELS, g(row, "Impacto"), "Baixo"), dataExecucao: "", linkedServiceId: null, jobTipo: "", jobNo: "", justificativa: "" });
         });
-        const nomesPlan = new Set(json.map((row) => nn(g(row, "Manutenção"))).filter(Boolean));
-        const ausentes = [...planningItems.filter((x) => !x.refKey), ...docagemItems].filter((x) => funilAberto({ status: x.status || "A Executar" }) && !nomesPlan.has(nn(x.nome)));
-        if (!novosM.length && !novosD.length && !ausentes.length) { alert(`Nada para importar. Duplicados ignorados: ${dup}. Linhas sem nome: ${vazio}.`); return; }
-        if (!window.confirm(`Importar ${novosM.length + novosD.length} item(ns)? Duplicados ignorados: ${dup}. Linhas sem nome: ${vazio}.`)) return;
+        /* aplica as alterações nos itens existentes (e muda de lista se a origem passar a/deixar de ser DNV) */
+        const aplicar = ({ k, x, G }) => {
+          const destino = G.origem ? (G.origem === "DNV" ? "D" : "M") : k;
+          const comum = { ...(G.nome !== undefined ? { nome: G.nome } : {}), ...(G.categoria !== undefined ? { categoria: G.categoria } : {}), ...(G.empresa !== undefined ? { empresa: G.empresa } : {}), ...(G.plano !== undefined ? { planoAcao: G.plano } : {}), ...(G.status ? { status: G.status } : {}), ...(G.matGnsi !== undefined ? { matGnsi: G.matGnsi } : {}), ...(G.matGnsiData !== undefined ? { matGnsiData: G.matGnsiData } : {}), ...(G.matRc !== undefined ? { matRc: G.matRc } : {}), ...(G.matRcData !== undefined ? { matRcData: G.matRcData } : {}), ...(G.matPoData !== undefined ? { matPoData: G.matPoData } : {}), ...(G.matAprovs !== undefined ? { matAprovs: G.matAprovs } : {}) };
+          if (destino === "D") return { ...x, ...comum, ...(G.area !== undefined ? { localizacao: G.area } : k === "M" ? { localizacao: x.departamento || "" } : {}), ...(G.mat !== undefined ? { necessitaMaterial: G.mat } : k === "M" ? { necessitaMaterial: !!x.precisaMaterial } : {}), ...(G.po !== undefined ? { poRelacionada: G.po } : k === "M" ? { poRelacionada: x.poMaterial || "" } : {}) };
+          return { ...x, ...comum, ...(G.origem ? { origem: G.origem } : k === "D" ? { origem: "Bordo" } : {}), ...(G.area !== undefined ? { departamento: G.area } : k === "D" ? { departamento: x.localizacao || "" } : {}), ...(G.mat !== undefined ? { precisaMaterial: G.mat } : k === "D" ? { precisaMaterial: !!x.necessitaMaterial } : {}), ...(G.po !== undefined ? { poMaterial: G.po } : k === "D" ? { poMaterial: x.poRelacionada || "" } : {}), ...(G.matRc !== undefined ? { rc: G.matRc } : {}), ...(G.impacto ? { impacto: G.impacto } : {}) };
+        };
+        const mudancas = [];
+        upd.forEach((u) => { const novo = aplicar(u); const destino = (u.G.origem ? (u.G.origem === "DNV" ? "D" : "M") : u.k); const limpa = (o) => JSON.stringify(Object.fromEntries(Object.entries(o).filter(([k, v]) => k !== "id" && v !== "" && v !== undefined && v !== null && v !== false && !(Array.isArray(v) && !v.length)).sort(([x], [y]) => x.localeCompare(y)))); if (limpa(novo) !== limpa(u.x) || destino !== u.k) mudancas.push({ u, novo, destino }); });
+        const ausentes = [...planningItems.filter((x) => !x.refKey), ...docagemItems].filter((x) => funilAberto({ status: x.status || "A Executar" }) && !casados.has(String(x.id)));
+        if (!novosM.length && !novosD.length && !mudancas.length && !ausentes.length) { alert(`Nada a alterar: a planilha está igual ao que já existe. Duplicados ignorados: ${dup}. Linhas sem nome: ${vazio}.`); return; }
+        const lstMud = mudancas.slice(0, 10).map((m) => `• ${m.u.x.nome}${m.novo.nome !== m.u.x.nome ? ` → ${m.novo.nome}` : ""}`).join("\n");
+        if (!window.confirm(`Importar: ${novosM.length + novosD.length} item(ns) novo(s) e ATUALIZAR ${mudancas.length} item(ns) que já existem (nome/colunas passam a ser os da planilha).${mudancas.length ? `\n\n${lstMud}${mudancas.length > 10 ? `\n… e mais ${mudancas.length - 10}` : ""}` : ""}\n\nDuplicados ignorados: ${dup}. Linhas sem nome: ${vazio}.`)) return;
         let excluir = false;
         if (ausentes.length) excluir = window.confirm(`${ausentes.length} item(ns) em aberto NÃO constam mais nesta planilha:\n\n${ausentes.slice(0, 12).map((x) => "• " + x.nome).join("\n")}${ausentes.length > 12 ? `\n… e mais ${ausentes.length - 12}` : ""}\n\nOK = EXCLUIR de fato esses itens\nCancelar = MANTER (repetir) como estão`);
-        const idsAus = new Set(excluir ? ausentes.map((x) => x.id) : []);
-        if (novosM.length || idsAus.size) setPlanningItems((r) => [...r.filter((x) => !idsAus.has(x.id)), ...novosM]);
-        if (novosD.length || idsAus.size) setDocagemItems((r) => [...r.filter((x) => !idsAus.has(x.id)), ...novosD]);
-        setMsg(`${novosM.length + novosD.length} item(ns) importado(s)${idsAus.size ? ` · ${idsAus.size} excluído(s)` : ""}.`); setTimeout(() => setMsg(""), 4000);
+        const idsAus = new Set(excluir ? ausentes.map((x) => String(x.id)) : []);
+        const mapaMud = new Map(mudancas.map((m) => [String(m.u.x.id), m]));
+        const novoM = [...mudancas.filter((m) => m.destino === "M" && m.u.k === "D").map((m) => m.novo)];
+        const novoD = [...mudancas.filter((m) => m.destino === "D" && m.u.k === "M").map((m) => m.novo)];
+        const refaz = (lista, k) => lista.filter((x) => !idsAus.has(String(x.id))).flatMap((x) => { const m = mapaMud.get(String(x.id)); if (!m) return [x]; return m.destino === k ? [m.novo] : []; });
+        setPlanningItems((r) => [...refaz(r, "M"), ...novoM, ...novosM]);
+        setDocagemItems((r) => [...refaz(r, "D"), ...novoD, ...novosD]);
+        setMsg(`${novosM.length + novosD.length} novo(s) · ${mudancas.length} atualizado(s)${idsAus.size ? ` · ${idsAus.size} excluído(s)` : ""}.`); setTimeout(() => setMsg(""), 4000);
       } catch (err) { alert("Não consegui ler a planilha. Use o modelo de importação."); }
     };
     reader.readAsArrayBuffer(file);
@@ -5931,7 +5978,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   const etapa1 = (
     <>
       <div className="g-panel" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-        <span style={{ fontSize: 12.5 }}>Importar em lote: baixe o modelo, preencha e importe. Itens com nome já existente são ignorados.</span>
+        <span style={{ fontSize: 12.5 }}>Importar em lote: baixe o modelo, preencha e importe. Itens que já existem (mesmo ID ou nome) são atualizados com os dados da planilha.</span>
         <span style={{ display: "flex", gap: 8 }}>
           <button className="g-btn" onClick={baixarModeloMapa}>Baixar modelo</button>
           <label className="g-btn" style={{ cursor: "pointer" }}>Importar planilha<input type="file" accept=".xlsx,.xls,.csv" style={{ display: "none" }} onChange={(e) => { importarMapa(e.target.files[0]); e.target.value = ""; }} /></label>
