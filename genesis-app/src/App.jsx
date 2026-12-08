@@ -5649,7 +5649,7 @@ const pctAcumDe = (it) => execsDe(it).reduce((t, e) => t + (Number(e.pct) || 0),
 const mesLabelPt = (ym) => { const [y, m] = String(ym).split("-"); const n = ["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"][Number(m) - 1] || ym; return `${n.charAt(0).toUpperCase()}${n.slice(1)} de ${y}`; };
 const FUNIL_CATEGORIAS = ["Corretiva", "Preventiva", "DNV", "Operação", "Parada Técnica", "Docagem", "Outros"];
 const catsDe = (v, docagem) => (Array.isArray(v) ? v : v ? [v] : docagem ? ["Docagem"] : []);
-const FUNIL_ORIGENS = ["Bordo", "TM Master", "Inspeção", "DUE", "Failure Report", "DNV", "Outro"];
+const FUNIL_ORIGENS = ["Bordo", "TM Master", "Inspeção", "Failure Report", "DNV", "Outro"];
 const FUNIL_DECISOES = ["Porto", "Em Operação", "Parada Técnica", "Docagem", "Aguardando Material"];
 const FUNIL_DEC_LEGADO = { "Faz no porto": "Porto", "Precisa de parada": "Parada Técnica", "Só docagem": "Docagem", "Aguardando material": "Aguardando Material", "Descartar": "" };
 const normDecs = (v) => [...new Set((Array.isArray(v) ? v : [v]).map((x) => normDec(x)).filter(Boolean))];
@@ -5685,7 +5685,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       const dd = dias(d); if (dd === null || dd > 60) return;
       const jk = `${bordoNorm(d.jobType)}|${bordoNorm(d.jobNo)}`; const ref = "T:" + jk;
       if (mats.has(ref) || jobs.has(jk) || out.some((o) => o.refKey === ref)) return;
-      out.push({ key: "V:" + ref, refKey: ref, src: "V", id: ref, cats: [], raw: {}, origem: "DUE", nome: d.jobName || d.component || "—", area: d.department || "", empresa: "", plano: d.planoAcao || "", impacto: "—", status: "A Executar", material: false, po: d.po || "", decs: [], decisao: "", duracaoH: "", analise: "", pc: "", ordem: 0, ini: "", fim: "", conf: false, linked: null, execs: [],
+      out.push({ key: "V:" + ref, refKey: ref, src: "V", id: ref, cats: [], raw: {}, origem: "TM Master", nome: d.jobName || d.component || "—", area: d.department || "", empresa: "", plano: d.planoAcao || "", impacto: "—", status: "A Executar", material: false, po: d.po || "", decs: [], decisao: "", duracaoH: "", analise: "", pc: "", ordem: 0, ini: "", fim: "", conf: false, linked: null, execs: [],
         info: `${d.jobType || ""} ${d.jobNo || ""} · ${dd < 0 ? `vencido há ${Math.abs(dd)} d` : `vence em ${dd} d`}${d.pri === "High" ? " · prioridade alta" : ""}`.trim(), jobTipo: d.jobType || "", jobNo: d.jobNo || "", sortDias: dd });
     });
     const F = tmFailures || FR_EMPTY;
@@ -5698,7 +5698,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   }, [tmDue, tmFailures, planningItems, hoje]);
   const rows = useMemo(() => [
     ...virtuais,
-    ...planningItems.map((p) => ({ key: "M:" + p.id, src: "M", id: p.id, cats: catsDe(p.categoria, false), raw: p, origem: p.origem || "Bordo", nome: p.nome, area: p.departamento || "", empresa: p.empresa || "", plano: p.planoAcao || "", impacto: p.impacto || "Baixo", status: p.status || "A Executar", material: !!p.precisaMaterial, po: p.poMaterial || "", decs: normDecs(p.decisao), decisao: normDecs(p.decisao)[0] || "", duracaoH: p.duracaoH || "", analise: p.analise || "", pc: p.cronoPC || "", ordem: p.cronoOrdem || 0, ini: p.cronoIni || "", fim: p.cronoFim || "", conf: !!p.cronoConf, linked: p.linkedServiceId, execs: execsDe(p) })),
+    ...planningItems.map((p) => ({ key: "M:" + p.id, src: "M", id: p.id, cats: catsDe(p.categoria, false), raw: p, origem: p.origem === "DUE" ? "TM Master" : (p.origem || "Bordo"), nome: p.nome, area: p.departamento || "", empresa: p.empresa || "", plano: p.planoAcao || "", impacto: p.impacto || "Baixo", status: p.status || "A Executar", material: !!p.precisaMaterial, po: p.poMaterial || "", decs: normDecs(p.decisao), decisao: normDecs(p.decisao)[0] || "", duracaoH: p.duracaoH || "", analise: p.analise || "", pc: p.cronoPC || "", ordem: p.cronoOrdem || 0, ini: p.cronoIni || "", fim: p.cronoFim || "", conf: !!p.cronoConf, linked: p.linkedServiceId, execs: execsDe(p) })),
     ...docagemItems.map((d) => ({ key: "D:" + d.id, src: "D", id: d.id, cats: catsDe(d.categoria, true), raw: d, origem: "DNV", nome: d.nome, area: d.localizacao || "", empresa: d.empresa || "", plano: d.planoAcao || "", impacto: d.impacto || "—", status: d.status || "A Executar", material: !!d.necessitaMaterial, po: d.poRelacionada || "", decs: normDecs(d.decisao), decisao: normDecs(d.decisao)[0] || "", duracaoH: d.duracaoH || "", analise: d.analise || "", pc: d.cronoPC || "", ordem: d.cronoOrdem || 0, ini: d.cronoIni || "", fim: d.cronoFim || "", conf: !!d.cronoConf, linked: d.linkedServiceId, execs: execsDe(d) })),
   ], [planningItems, docagemItems, virtuais]);
   const MAPA_M = { area: "departamento", plano: "planoAcao", material: "precisaMaterial", po: "poMaterial", ini: "cronoIni", fim: "cronoFim", pc: "cronoPC", ordem: "cronoOrdem", conf: "cronoConf", decisao: "decisao", duracaoH: "duracaoH", analise: "analise", origem: "origem" };
@@ -5709,7 +5709,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     if (r.src === "V") {
       setPlanningItems((arr) => {
         if (arr.some((x) => x.refKey === r.refKey)) return arr.map((x) => (x.refKey === r.refKey ? { ...x, ...real } : x));
-        return [...arr, { id: uid("PLAN"), refKey: r.refKey, nome: r.nome, departamento: r.area, empresa: r.empresa, descricaoProblema: r.desc || r.info || "", planoAcao: r.plano, rc: "", obs: "", status: "A Executar", precisaMaterial: false, materialNecessario: "", poMaterial: r.po || "", impacto: r.origem === "DUE" ? "Médio" : "Alto", dataExecucao: "", linkedServiceId: null, jobTipo: r.jobTipo, jobNo: r.jobNo, justificativa: r.info || "", origem: r.origem, ...real }];
+        return [...arr, { id: uid("PLAN"), refKey: r.refKey, nome: r.nome, departamento: r.area, empresa: r.empresa, descricaoProblema: r.desc || r.info || "", planoAcao: r.plano, rc: "", obs: "", status: "A Executar", precisaMaterial: false, materialNecessario: "", poMaterial: r.po || "", impacto: String(r.refKey).startsWith("T:") ? "Médio" : "Alto", dataExecucao: "", linkedServiceId: null, jobTipo: r.jobTipo, jobNo: r.jobNo, justificativa: r.info || "", origem: r.origem, ...real }];
       });
       return;
     }
@@ -5898,7 +5898,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           const nome = g(row, "Manutenção"); if (!nome) { vazio++; return; }
           if (vistos.has(nn(nome))) { dup++; return; }
           vistos.add(nn(nome));
-          const origem = achar(FUNIL_ORIGENS, g(row, "Origem"), "Bordo");
+          const origem = achar(FUNIL_ORIGENS, nn(g(row, "Origem")) === "due" ? "TM Master" : g(row, "Origem"), "Bordo");
           const status = achar(PLAN_STATUS, g(row, "Status"), "A Executar");
           const decisao = g(row, "Decisão", "Decisao").split(/[,;/]/).map((x) => achar(FUNIL_DECISOES, x.trim(), "")).filter(Boolean);
           const dur = Number(String(g(row, "Duração (h)")).replace(",", "."));
