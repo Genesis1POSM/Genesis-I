@@ -5649,7 +5649,7 @@ const pctAcumDe = (it) => execsDe(it).reduce((t, e) => t + (Number(e.pct) || 0),
 const mesLabelPt = (ym) => { const [y, m] = String(ym).split("-"); const n = ["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"][Number(m) - 1] || ym; return `${n.charAt(0).toUpperCase()}${n.slice(1)} de ${y}`; };
 const FUNIL_CATEGORIAS = ["Corretiva", "Preventiva", "DNV", "Operação", "Parada Técnica", "Docagem", "Outros"];
 const catsDe = (v, docagem) => (Array.isArray(v) ? v : v ? [v] : docagem ? ["Docagem"] : []);
-const FUNIL_ORIGENS = ["Bordo", "TM Master", "Inspeção", "Failure Report", "DNV", "Outro"];
+const FUNIL_ORIGENS = ["Bordo", "TM Master", "Inspeção", "Failure Report", "DNV", "Main Deck"];
 const FUNIL_DECISOES = ["Porto", "Em Operação", "Parada Técnica", "Docagem", "Aguardando Material"];
 const FUNIL_DEC_LEGADO = { "Faz no porto": "Porto", "Precisa de parada": "Parada Técnica", "Só docagem": "Docagem", "Aguardando material": "Aguardando Material", "Descartar": "" };
 const normDecs = (v) => [...new Set((Array.isArray(v) ? v : [v]).map((x) => normDec(x)).filter(Boolean))];
@@ -5721,10 +5721,10 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   const norm = (v) => String(v || "").toLowerCase();
 
   /* ---------- filtros comuns ---------- */
-  const [f, setF] = useState({ busca: "", origens: [], dec: "Todas", area: "", sit: "Em aberto", cat: "Todas" });
+  const [f, setF] = useState({ busca: "", origens: [], dec: "Todas", area: "", sit: "Em aberto", cats: [], areas: [], mats: [] });
     const sitOk = (r) => f.sit === "Todos" || (f.sit === "Concluídos" ? r.status === "Concluído" : f.sit === "Cancelados" ? r.status === "Cancelado" : funilAberto(r));
   const ordO = (o) => { const i = FUNIL_ORIGENS.indexOf(o); return i < 0 ? 99 : i; };
-  const lista = rows.filter((r) => sitOk(r) && (!f.origens.length || f.origens.includes(r.origem)) && (f.cat === "Todas" || (f.cat === "Sem categoria" ? !r.cats.length : r.cats.includes(f.cat))) && (f.dec === "Todas" || (f.dec === "Sem decisão" ? !r.decs.length : r.decs.includes(f.dec))) && (!f.busca || norm(`${r.nome} ${r.area} ${r.empresa} ${r.plano}`).includes(norm(f.busca))));
+  const lista = rows.filter((r) => sitOk(r) && (!f.origens.length || f.origens.includes(r.origem)) && (!f.cats.length || r.cats.some((c) => f.cats.includes(c)) || (f.cats.includes("Sem categoria") && !r.cats.length)) && (!f.areas.length || f.areas.includes(String(r.area || "").trim() || "Sem área")) && (!f.mats.length || f.mats.includes(r.material ? "Sim" : "Não")) && (f.dec === "Todas" || (f.dec === "Sem decisão" ? !r.decs.length : r.decs.includes(f.dec))) && (!f.busca || norm(`${r.nome} ${r.area} ${r.empresa} ${r.plano}`).includes(norm(f.busca))));
   lista.sort((a, b) => ordO(a.origem) - ordO(b.origem));
   const nDoc = rows.filter((r) => r.cats.includes("Docagem") && funilAberto(r)).length;
   const listaDoc = lista.filter((r) => r.cats.includes("Docagem"));
@@ -5765,8 +5765,10 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     <div className="g-filterbar" style={{ padding: "10px 16px", marginBottom: 12, borderRadius: 6 }}>
       <div className="g-field"><label>Buscar</label><input type="text" value={f.busca} onChange={(e) => setF((p) => ({ ...p, busca: e.target.value }))} placeholder="nome, área, empresa…" /></div>
       <div className="g-field"><label>Situação</label><select value={f.sit} onChange={(e) => setF((p) => ({ ...p, sit: e.target.value }))}>{["Em aberto", "Concluídos", "Cancelados", "Todos"].map((o) => <option key={o}>{o}</option>)}</select></div>
-      <div className="g-field"><label>Origem (marque uma ou mais)</label><div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontSize: 12.5, paddingTop: 4 }}><label style={{ display: "flex", gap: 4, alignItems: "center", fontWeight: 700 }}><input type="checkbox" checked={!f.origens.length} onChange={() => setF((p) => ({ ...p, origens: [] }))} />Todas</label>{FUNIL_ORIGENS.map((o) => <label key={o} style={{ display: "flex", gap: 4, alignItems: "center", fontWeight: 600 }}><input type="checkbox" checked={f.origens.includes(o)} onChange={(e) => setF((p) => ({ ...p, origens: e.target.checked ? [...p.origens, o] : p.origens.filter((x) => x !== o) }))} />{o}</label>)}</div></div>
-      <div className="g-field"><label>Categoria</label><select value={f.cat} onChange={(e) => setF((p) => ({ ...p, cat: e.target.value }))}>{["Todas", ...FUNIL_CATEGORIAS, "Sem categoria"].map((o) => <option key={o}>{o}</option>)}</select></div>
+      <div className="g-field"><label>Origem</label><MultiSelectStatus options={FUNIL_ORIGENS} selected={f.origens} onChange={(v) => setF((p) => ({ ...p, origens: v }))} /></div>
+      <div className="g-field"><label>Categoria</label><MultiSelectStatus options={[...FUNIL_CATEGORIAS, "Sem categoria"]} selected={f.cats} onChange={(v) => setF((p) => ({ ...p, cats: v }))} /></div>
+      <div className="g-field"><label>Área / localização</label><MultiSelectStatus options={[...new Set(rows.map((r) => String(r.area || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt")).concat("Sem área")} selected={f.areas} onChange={(v) => setF((p) => ({ ...p, areas: v }))} /></div>
+      <div className="g-field"><label>Material?</label><MultiSelectStatus options={["Sim", "Não"]} selected={f.mats} onChange={(v) => setF((p) => ({ ...p, mats: v }))} /></div>
       {comDec && <div className="g-field"><label>Decisão</label><select value={f.dec} onChange={(e) => setF((p) => ({ ...p, dec: e.target.value }))}>{["Todas", "Sem decisão", ...FUNIL_DECISOES].map((o) => <option key={o}>{o}</option>)}</select></div>}
       <div className="g-field" style={{ marginLeft: "auto", justifyContent: "flex-end" }}><button className="g-btn g-keep" onClick={exportarTabela} title="Exporta todos os itens (sem aplicar os filtros) no mesmo formato do modelo de importação">📊 Exportar tabela (Excel)</button></div>
     </div>
@@ -5816,7 +5818,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
                 <React.Fragment key={r.refKey || r.key}>
                   <tr className="g-row tbl-row">
                     <td><TextoAuto style={inp} value={r.nome} onChange={(v) => set(r, { nome: v })} />{r.info && <div className="g-muted" style={{ fontSize: 10.5, marginTop: 2 }}>{r.info}</div>}</td>
-                    <td>{r.src !== "D" ? <select style={inp} value={r.origem} onChange={(e) => set(r, { origem: e.target.value })}>{FUNIL_ORIGENS.filter((o) => o !== "DNV").map((o) => <option key={o}>{o}</option>)}</select> : <span className="tbl-chip">DNV</span>}</td>
+                    <td>{r.src !== "D" ? <select style={inp} value={r.origem} onChange={(e) => set(r, { origem: e.target.value })}>{[...FUNIL_ORIGENS.filter((o) => o !== "DNV"), ...(FUNIL_ORIGENS.includes(r.origem) ? [] : [r.origem])].map((o) => <option key={o}>{o}</option>)}</select> : <span className="tbl-chip">DNV</span>}</td>
                     <td><ChipsLista valores={r.cats} opcoes={FUNIL_CATEGORIAS} vazio onChange={(v) => set(r, { categoria: v })} /></td>
                     <td><TextoAuto style={inp} value={r.area} onChange={(v) => set(r, { area: v })} /></td>
                     <td><TextoAuto style={inp} value={r.empresa} onChange={(v) => set(r, { empresa: v })} /></td>
