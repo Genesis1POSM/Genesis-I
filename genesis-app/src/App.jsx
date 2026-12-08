@@ -5810,7 +5810,8 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
             {lst.length === 0 && <tr><td colSpan={17} className="g-muted" style={{ textAlign: "center", padding: 18 }}>Nada mapeado com esse filtro.</td></tr>}
             {lst.map((r) => {
               const w = r.raw || {};
-              const camp = (val, k, tipo) => <td>{r.material ? <BufInput style={inp} type={tipo || "text"} value={val || ""} onChange={(e) => set(r, { [k]: e.target.value })} /> : <span className="g-muted">—</span>}</td>;
+              const off = { opacity: 0.45, background: "#eceff3", cursor: "not-allowed" };
+              const camp = (val, k, tipo) => <td>{r.material ? <BufInput style={inp} type={tipo || "text"} value={val || ""} onChange={(e) => set(r, { [k]: e.target.value })} /> : <input disabled style={{ ...inp, ...off }} type={tipo || "text"} value="" readOnly title="Marque Material? = Sim para preencher" />}</td>;
               return (
                 <React.Fragment key={r.refKey || r.key}>
                   <tr className="g-row tbl-row">
@@ -5833,7 +5834,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
                         </div>)}
                         <span className="g-btn g-keep" style={{ fontSize: 11, padding: "2px 8px", width: "fit-content" }} onClick={() => setL([...lst, { nome: "", data: "" }])}>+ aprovador</span>
                       </div>;
-                    })() : <span className="g-muted">—</span>}</td>
+                    })() : <input disabled style={{ ...inp, ...off }} value="" readOnly title="Marque Material? = Sim para preencher" />}</td>
                     <td><select style={inp} value={r.status} onChange={(e) => set(r, { status: e.target.value })}>{PLAN_STATUS.map((o) => <option key={o}>{o}</option>)}</select></td>
                     <td style={{ whiteSpace: "nowrap" }}>{funilAberto(r) && <span className="g-btn ghost" title="Dar baixa (concluir) — vale para todas as categorias e para itens com o mesmo nome" onClick={() => darBaixa(r)}>✓ Baixa</span>}<span className="g-btn ghost danger" title="Excluir" onClick={() => apagar(r)}><Trash2 size={13} /></span></td>
                   </tr>
