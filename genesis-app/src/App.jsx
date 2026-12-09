@@ -6419,6 +6419,8 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   const [sel, setSel] = useState(null);
   const [ord, setOrd] = useState({ key: null, dir: 1 });
   const [pcNovo, setPcNovo] = useState("");
+  const [marc, setMarc] = useState(() => new Set());
+  const ehDue = (p) => p.origem === "DUE" || p.linkedFromTmDueId || String(p.refKey || "").startsWith("T:");
   const IMP_COR = { "Baixo": "#16a34a", "Médio": "#ca8a04", "Alto": "#ea580c", "Crítico": "#dc2626" };
   /* troca de origem em qualquer item; passar de/para DNV move o item entre as listas (mantém id, execuções e material) */
   const trocarOrigem = (r, nova) => {
@@ -6509,11 +6511,42 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       </div>
     );
   })();
+  const selecionados = listaB.filter((r) => marc.has(r.key));
+  const todosMarc = listaB.length > 0 && listaB.every((r) => marc.has(r.key));
+  const alternarTodos = () => setMarc(todosMarc ? new Set() : new Set(listaB.map((r) => r.key)));
+  const alternar = (k) => setMarc((p) => { const n = new Set(p); n.has(k) ? n.delete(k) : n.add(k); return n; });
+  const emLote = (fn) => { selecionados.forEach(fn); };
+  const [loteTxt, setLoteTxt] = useState({ area: "", empresa: "", pc: "" });
+  const barraLote = selecionados.length > 0 && (
+    <div className="g-panel" style={{ borderLeft: "4px solid var(--teal, #3b82f6)", display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", padding: "10px 14px" }}>
+      <b style={{ fontSize: 13 }}>{selecionados.length} selecionado(s)</b>
+      <select style={inp} value="" onChange={(e) => { if (e.target.value) emLote((r) => trocarOrigem(r, e.target.value)); }}><option value="">Origem…</option>{FUNIL_ORIGENS.map((o) => <option key={o}>{o}</option>)}</select>
+      <select style={inp} value="" onChange={(e) => { if (e.target.value) emLote((r) => set(r, { impacto: e.target.value })); }}><option value="">Impacto…</option>{IMPACT_LEVELS.map((o) => <option key={o}>{o}</option>)}</select>
+      <select style={inp} value="" onChange={(e) => { if (e.target.value) emLote((r) => set(r, { categoria: r.cats.includes(e.target.value) ? r.cats : [...r.cats, e.target.value] })); }}><option value="">+ Categoria…</option>{FUNIL_CATEGORIAS.map((o) => <option key={o}>{o}</option>)}</select>
+      <select style={inp} value="" onChange={(e) => { if (e.target.value) emLote((r) => set(r, { decisao: r.decs.includes(e.target.value) ? r.decs : [...r.decs, e.target.value] })); }}><option value="">+ Decisão…</option>{FUNIL_DECISOES.map((o) => <option key={o}>{o}</option>)}</select>
+      <select style={inp} value="" onChange={(e) => { if (e.target.value) emLote((r) => set(r, { material: e.target.value === "Sim" })); }}><option value="">Material?…</option><option>Sim</option><option>Não</option></select>
+      <select style={inp} value="" onChange={(e) => { if (e.target.value) emLote((r) => set(r, { status: e.target.value })); }}><option value="">Status…</option>{PLAN_STATUS.map((o) => <option key={o}>{o}</option>)}</select>
+      <span style={{ display: "flex", gap: 4 }}><input style={{ ...inp, width: 130 }} placeholder="Área p/ todos" value={loteTxt.area} onChange={(e) => setLoteTxt((p) => ({ ...p, area: e.target.value }))} /><button className="g-btn g-keep" disabled={!loteTxt.area} onClick={() => { emLote((r) => set(r, { area: loteTxt.area })); setLoteTxt((p) => ({ ...p, area: "" })); }}>Aplicar</button></span>
+      <span style={{ display: "flex", gap: 4 }}><input style={{ ...inp, width: 130 }} placeholder="Empresa p/ todos" value={loteTxt.empresa} onChange={(e) => setLoteTxt((p) => ({ ...p, empresa: e.target.value }))} /><button className="g-btn g-keep" disabled={!loteTxt.empresa} onClick={() => { emLote((r) => set(r, { empresa: loteTxt.empresa })); setLoteTxt((p) => ({ ...p, empresa: "" })); }}>Aplicar</button></span>
+      <span style={{ display: "flex", gap: 4 }}><select style={inp} value={loteTxt.pc} onChange={(e) => setLoteTxt((p) => ({ ...p, pc: e.target.value }))}><option value="">Port Call…</option>{pcsTodos.map((d) => <option key={d} value={d}>{portCallLabel(d)}</option>)}</select><button className="g-btn g-keep" disabled={!loteTxt.pc} onClick={() => { emLote((r) => addExecTodos(r, loteTxt.pc)); setLoteTxt((p) => ({ ...p, pc: "" })); }}>Programar</button></span>
+      <button className="g-btn g-keep" onClick={() => { if (window.confirm(`Dar baixa em ${selecionados.length} item(ns)?`)) emLote((r) => set(r, { status: "Concluído", baixaEm: todayISO() })); }}>✓ Dar baixa</button>
+      <button className="g-btn g-keep danger" onClick={() => {
+        if (!window.confirm(`Excluir ${selecionados.length} item(ns)?`)) return;
+        const m = new Set(selecionados.filter((r) => r.src === "M").map((r) => r.id)), d = new Set(selecionados.filter((r) => r.src === "D").map((r) => r.id));
+        if (m.size) setPlanningItems((arr) => arr.filter((x) => !m.has(x.id)));
+        if (d.size) setDocagemItems((arr) => arr.filter((x) => !d.has(x.id)));
+        selecionados.filter((r) => r.src === "V").forEach((r) => set(r, { status: "Cancelado" }));
+        setMarc(new Set());
+      }}><Trash2 size={13} /> Excluir</button>
+      <button className="g-btn ghost g-keep" onClick={() => setMarc(new Set())}>Limpar seleção</button>
+    </div>
+  );
   const tabelaB = (
     <div className="g-panel">
       <div className="g-table-wrap" style={{ maxHeight: 640, overflow: "auto" }}>
         <table className="g-table tbl-modern">
           <thead><tr>
+            <th style={{ width: 28 }}><input type="checkbox" checked={todosMarc} onChange={alternarTodos} title="Selecionar todos os itens listados" /></th>
             <SortTh sortKey="nome" sort={ord} setSort={setOrd} style={{ minWidth: 260 }}>Manutenção</SortTh>
             <SortTh sortKey="etapa" sort={ord} setSort={setOrd}>Etapa</SortTh>
             <SortTh sortKey="origem" sort={ord} setSort={setOrd}>Origem</SortTh>
@@ -6526,11 +6559,12 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
             <SortTh sortKey="status" sort={ord} setSort={setOrd}>Status</SortTh>
           </tr></thead>
           <tbody>
-            {listaB.length === 0 && <tr><td colSpan={10} className="g-muted" style={{ textAlign: "center", padding: 18 }}>Nenhum item neste filtro.</td></tr>}
+            {listaB.length === 0 && <tr><td colSpan={11} className="g-muted" style={{ textAlign: "center", padding: 18 }}>Nenhum item neste filtro.</td></tr>}
             {listaB.map((r) => {
               const [bg, fg] = ETAPA_COR[etapaDe(r)] || ETAPA_COR["Para analisar"]; const aberto = selR && selR.key === r.key;
               return (
                 <tr key={r.key} className="g-row tbl-row" onClick={() => setSel(r.key)} style={{ cursor: "pointer", background: aberto ? "rgba(59,130,246,.10)" : undefined }}>
+                  <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={marc.has(r.key)} onChange={() => alternar(r.key)} /></td>
                   <td style={{ whiteSpace: "normal" }}><b>{r.nome}</b>{r.info && <div className="g-muted" style={{ fontSize: 10.5 }}>{r.info}</div>}</td>
                   <td><span style={{ fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 10, background: bg, color: fg, whiteSpace: "nowrap" }}>{etapaDe(r)}</span></td>
                   <td><span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: ORIG_COR[r.origem] || "#64748b", color: "#fff", whiteSpace: "nowrap" }}>{r.origem}</span></td>
@@ -6585,13 +6619,14 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       </div>
       {funilBar}
       {filtrosB}
+      {barraLote}
       {tabelaB}
       {drawer}
     </>
   );
   return (
     <>
-      {soDoc ? <>{filtrosB}{tabelaB}{drawer}</> : stage === "crono" ? <><div style={{ marginBottom: 10 }}><button className="g-btn g-keep" onClick={() => { setReportFn && setReportFn(null); setExportXlsxFn && setExportXlsxFn(null); setStage("mapa"); }}>← Voltar à tabela de planejamento</button></div>{etapa3}</> : <>{etapa1Quick}{etapaB}</>}
+      {soDoc ? <>{filtrosB}{barraLote}{tabelaB}{drawer}</> : stage === "crono" ? <><div style={{ marginBottom: 10 }}><button className="g-btn g-keep" onClick={() => { setReportFn && setReportFn(null); setExportXlsxFn && setExportXlsxFn(null); setStage("mapa"); }}>← Voltar à tabela de planejamento</button></div>{etapa3}</> : <>{etapa1Quick}{etapaB}</>}
     </>
   );
 }
