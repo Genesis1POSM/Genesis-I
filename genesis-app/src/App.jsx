@@ -198,6 +198,10 @@ const Theme = () => (
     .tbl-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--panel); flex-wrap: wrap; }
     .tbl-check { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; color: var(--text-dim); cursor: pointer; }
     .tbl-modern th { padding: 12px 14px; }
+    th[data-asort] { cursor: pointer; user-select: none; }
+    th[data-asort="off"]:hover::after { content: " ⇅"; opacity: .5; }
+    th[data-asort="asc"]::after { content: " ▲"; font-size: 9px; }
+    th[data-asort="desc"]::after { content: " ▼"; font-size: 9px; }
     .tbl-modern td { padding: 12px 14px; border-bottom: 1px solid var(--border-soft); }
     .tbl-modern tr.g-row:nth-child(even) { background: transparent !important; }
     .tbl-row td.tbl-first { border-left: 4px solid var(--c, transparent); }
@@ -688,6 +692,10 @@ const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${Stri
 
 const MONTH_NAMES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
 
+const REL_PRAZO_DIAS = 15;
+const relPend = (w) => w.status === "Concluído" && !!w.concluidoEm && !w.relatorioEm;
+const relDias = (w) => Math.floor((new Date(todayISO() + "T00:00:00") - new Date(String(w.concluidoEm).slice(0, 10) + "T00:00:00")) / 86400000);
+const relAtrasado = (w) => relPend(w) && relDias(w) >= REL_PRAZO_DIAS;
 const WP_STATUS = ["Planejamento", "Não iniciado", "Em andamento", "Concluído", "Cancelado"];
 const WP_STATUS_DEFAULT_PROGRESS = { "Planejamento": 0, "Não iniciado": 0, "Em andamento": 50, "Concluído": 100, "Cancelado": 0 };
 const MAT_STATUS = ["Solicitado", "Em aprovação", "Cotação", "Cotação recebida", "Em aprovação comercial", "PO emitida", "Em fabricação", "Em trânsito", "Recebido", "Entregue a bordo", "Dentro do Prazo", "Fora do Prazo", "Recusado", "Devolvido"];
@@ -1126,6 +1134,21 @@ const compareRows = (a, b, key, dir) => {
   return 0;
 };
 const sortRows = (rows, sort) => (sort.key ? [...rows].sort((a, b) => compareRows(a, b, sort.key, sort.dir)) : rows);
+/* Port Call de vários dias (ex.: 25 a 28/12) = UM Port Call só: qualquer data dentro da janela
+   [início, início + duração) pertence ao Port Call que começou antes */
+const pcRaiz = (dk, meta) => {
+  if (!dk || !meta) return dk;
+  let r = dk;
+  Object.keys(meta).sort().forEach((k) => {
+    if (k > dk) return;
+    const m = meta[k] || {}; const h = Number(m.duration) || 24;
+    const fim = new Date(new Date(`${k}T${m.startTime || "00:00"}:00`).getTime() + h * 3600000 - 1);
+    const ultimo = `${fim.getFullYear()}-${String(fim.getMonth() + 1).padStart(2, "0")}-${String(fim.getDate()).padStart(2, "0")}`;
+    if (dk <= ultimo) r = k;
+  });
+  return r;
+};
+
 const SortTh = ({ children, sortKey, sort, setSort, style }) => {
   const active = sort.key === sortKey;
   return (
@@ -1550,7 +1573,61 @@ function SaveBadge() {
   return <span title="Situação do salvamento no servidor" style={{ display: "inline-flex", alignItems: "center", fontSize: 12, fontWeight: 700, padding: "6px 12px", borderRadius: 999, color: m[1], background: m[2] }}>{m[0]}</span>;
 }
 
+
+/* Ordenação por clique no cabeçalho para QUALQUER tabela (as que já têm SortTh ficam como estão) */
+function useAutoSortTabelas() {
+  useEffect(() => {
+    const estado = new WeakMap(); let timer = null; let mo = null;
+    const valor = (c) => {
+      if (!c) return "";
+      const el = c.querySelector("select,input:not([type=checkbox]),textarea");
+      if (el) return el.tagName === "SELECT" ? (el.options[el.selectedIndex]?.text || "") : el.value;
+      const ck = c.querySelector("input[type=checkbox]"); if (ck) return ck.checked ? "1" : "0";
+      return (c.textContent || "").trim();
+    };
+    const num = (v) => {
+      const t = String(v).trim(); if (!t) return null;
+      let m = t.match(/^(\d{2})\/(\d{2})\/(\d{4})/); if (m) return Number(m[3] + m[2] + m[1]);
+      m = t.match(/^(\d{4})-(\d{2})-(\d{2})/); if (m) return Number(m[1] + m[2] + m[3]);
+      const c = t.replace(/[R$€%\s]/g, "").replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", ".");
+      return /^-?\d+(\.\d+)?$/.test(c) ? Number(c) : null;
+    };
+    const elegivel = (tb) => {
+      const th = tb.tHead; if (!th || th.rows.length !== 1 || tb.closest("[data-nosort]")) return false;
+      if ([...th.rows[0].cells].some((c) => c.colSpan > 1 || c.getAttribute("title") === "Clique para ordenar")) return false;
+      return tb.tBodies.length === 1;
+    };
+    const aplicar = (tb) => {
+      const st = estado.get(tb); if (!st) return;
+      const body = tb.tBodies[0]; const grupos = [];
+      [...body.rows].forEach((r) => { const extra = r.cells.length === 1 && r.cells[0].colSpan > 1; if (extra && grupos.length) grupos[grupos.length - 1].push(r); else grupos.push([r]); });
+      const chave = grupos.map((g, i) => ({ g, i, v: valor(g[0].cells[st.col]) }));
+      chave.sort((a, b) => {
+        const ea = a.v === "", eb = b.v === ""; if (ea || eb) return ea === eb ? a.i - b.i : ea ? 1 : -1;
+        const na = num(a.v), nb = num(b.v);
+        const c = na !== null && nb !== null ? na - nb : String(a.v).localeCompare(String(b.v), "pt", { numeric: true, sensitivity: "base" });
+        return c ? c * st.dir : a.i - b.i;
+      });
+      chave.forEach((k) => k.g.forEach((r) => body.appendChild(r)));
+      if (mo) mo.takeRecords();
+      [...tb.tHead.rows[0].cells].forEach((c, i) => c.setAttribute("data-asort", i === st.col ? (st.dir === 1 ? "asc" : "desc") : "off"));
+    };
+    const marcar = () => document.querySelectorAll("table.g-table").forEach((tb) => { if (elegivel(tb)) [...tb.tHead.rows[0].cells].forEach((c) => { if (!c.hasAttribute("data-asort") && c.textContent.trim()) c.setAttribute("data-asort", "off"); }); });
+    const onClick = (e) => {
+      const th = e.target.closest && e.target.closest("th[data-asort]"); if (!th || e.target.closest("input,select,button,a,label")) return;
+      const tb = th.closest("table"); if (!tb || !elegivel(tb)) return;
+      const col = th.cellIndex; const at = estado.get(tb);
+      estado.set(tb, { col, dir: at && at.col === col ? -at.dir : 1 }); aplicar(tb);
+    };
+    mo = new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(() => { marcar(); document.querySelectorAll("table.g-table").forEach((tb) => { if (estado.has(tb) && elegivel(tb)) aplicar(tb); }); mo.takeRecords(); }, 120); });
+    mo.observe(document.body, { childList: true, subtree: true });
+    document.addEventListener("click", onClick); marcar();
+    return () => { mo.disconnect(); document.removeEventListener("click", onClick); clearTimeout(timer); };
+  }, []);
+}
+
 export default function Root() {
+  useAutoSortTabelas();
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const [avisoSalvar, setAvisoSalvar] = useState("");
@@ -1966,14 +2043,20 @@ function Genesis({ currentUser, onLogout, readOnly: readOnlyBase, editTabs, user
            "Plano de Ação" preenchido nem o vínculo "Adicionado ao Planejamento" quando o usuário
            reimporta uma planilha atualizada, casa pelo par Code+Job no com a lista anterior e
            preserva esses dois campos (e o id) quando encontra o mesmo item */
+        /* Plano de Ação / PO digitados à mão só são mantidos para jobs VENCIDOS ou que vencem em até 40 dias.
+           Os demais voltam em branco para serem preenchidos de novo quando chegarem perto do vencimento. */
+        const prioritario = (r) => r.diffValue !== null && (r.diffValue < 0 || (r.diffUnit === "D" && r.diffValue <= 40));
+        let planosLimpos = 0, planosMantidos = 0;
         setTmDue((prev) => {
           const byKey = new Map();
           prev.forEach((r) => { if (r.code) byKey.set(`${r.code}|${r.jobNo}`, r); });
+          planosLimpos = 0; planosMantidos = 0;
           return rows.map((r) => {
             const old = r.code ? byKey.get(`${r.code}|${r.jobNo}`) : null;
-            return old
-              ? { ...r, id: old.id, planoAcao: old.planoAcao || "", po: old.po || "", linkedPlanId: old.linkedPlanId || null }
-              : { ...r, planoAcao: "", po: "", linkedPlanId: null };
+            if (!old) return { ...r, planoAcao: "", po: "", linkedPlanId: null };
+            const manter = prioritario(r);
+            if (old.planoAcao || old.po) { if (manter) planosMantidos++; else planosLimpos++; }
+            return { ...r, id: old.id, planoAcao: manter ? old.planoAcao || "" : "", po: manter ? old.po || "" : "", linkedPlanId: old.linkedPlanId || null };
           });
         });
         const vencidasCount = rows.filter((r) => r.diffValue !== null && r.diffValue < 0).length;
@@ -1985,7 +2068,7 @@ function Genesis({ currentUser, onLogout, readOnly: readOnlyBase, editTabs, user
           const withoutToday = prev.filter((s) => s.date !== today);
           return [...withoutToday, { date: today, total: rows.length, vencidas: vencidasCount, ateVencer40: ateVencer40Count }].sort((a, b) => a.date.localeCompare(b.date));
         });
-        setImportMsg(`TM Master - Due importado: ${rows.length} itens (lista substituída pela mais recente).`);
+        setImportMsg(`TM Master - Due importado: ${rows.length} itens (lista substituída pela mais recente). Planos de ação mantidos só para vencidos e até 40 dias; os demais foram limpos.`);
       } catch (err) {
         setImportMsg("Erro ao ler a planilha TM Master - Due. Confira se as colunas seguem o padrão esperado.");
       }
@@ -2421,7 +2504,7 @@ function Genesis({ currentUser, onLogout, readOnly: readOnlyBase, editTabs, user
   }, [period]);
 
   /* ---------- Port Call = data de início da atividade (nunca um texto fixo/sequencial) ---------- */
-  const dateKeyOf = (dtStr) => (dtStr ? dtStr.slice(0, 10) : null);
+  const dateKeyOf = (dtStr) => (dtStr ? pcRaiz(dtStr.slice(0, 10), portCallMeta) : null);
 
   /* metadados extras de cada Port Call (duração em dias e local) — permite cadastrar um Port Call
      antes mesmo de ter atividades vinculadas a ele; portCallMeta/setPortCallMeta vêm de props (backend) */
@@ -3099,7 +3182,7 @@ function Genesis({ currentUser, onLogout, readOnly: readOnlyBase, editTabs, user
         </div>
       )}
 
-      <LembretesCobranca cobrancaSemanal={cobrancaSemanal} setCobrancaSemanal={setCobrancaSemanal} workPackages={workPackages} setWorkPackages={setWorkPackages} readOnly={!!readOnlyBase} />
+      <LembretesCobranca cobrancaSemanal={cobrancaSemanal} setCobrancaSemanal={setCobrancaSemanal} workPackages={workPackages} setWorkPackages={setWorkPackages} readOnly={!!readOnlyBase} irServicos={() => { setTab("manutencao"); setManSub("services"); }} />
 
       {importMsg && (
         <div style={{ margin: "10px 22px 0 22px" }}>
@@ -3134,7 +3217,7 @@ function Genesis({ currentUser, onLogout, readOnly: readOnlyBase, editTabs, user
         )}
 
         {tab === "manutencao" && manSub === "services" && (
-          <ServicesView workPackages={workPackages} updWp={updWp} remWp={remWp} repeatWp={repeatWp}
+          <ServicesView portCallMeta={portCallMeta} pcLabel={portCallLabel} workPackages={workPackages} updWp={updWp} remWp={remWp} repeatWp={repeatWp}
             expandedWp={expandedWp} setExpandedWp={setExpandedWp} setReportFn={setReportFn} setExportXlsxFn={setExportXlsxFn} newRowId={newRowId} />
         )}
 
@@ -4142,14 +4225,14 @@ function PortcallRequestView({ portcallReqs, setPortcallReqs, planningItems, tmD
    LEMBRETES DE COBRANÇA — semanal (TM Master, Manutenção, Registro de Bordo, Certificados, Estoque)
    + relatório de serviços concluídos (a partir da ativação)
    ============================================================ */
-function LembretesCobranca({ cobrancaSemanal, setCobrancaSemanal, workPackages, setWorkPackages, readOnly }) {
+function LembretesCobranca({ cobrancaSemanal, setCobrancaSemanal, workPackages, setWorkPackages, readOnly, irServicos }) {
   const hoje = todayISO();
   const [semFechado, setSemFechado] = useState(false);
   const [relAberto, setRelAberto] = useState(false);
   const ultima = cobrancaSemanal && cobrancaSemanal.ultima;
   const dias = ultima ? Math.floor((new Date(hoje + "T00:00:00") - new Date(ultima + "T00:00:00")) / 86400000) : null;
   const mostrarSem = !semFechado && (dias === null || dias >= 7);
-  const pend = (workPackages || []).filter((w) => w.concluidoEm && !w.relatorioEm && w.status === "Concluído");
+  const pend = (workPackages || []).filter(relAtrasado);
   const marcar = (id, v) => setWorkPackages((rows) => rows.map((r) => (r.id === id ? { ...r, relatorioEm: v } : r)));
   const cobrarRel = (w) => {
     const assunto = `Relatório do serviço — ${w.name || ""}`;
@@ -4171,8 +4254,9 @@ function LembretesCobranca({ cobrancaSemanal, setCobrancaSemanal, workPackages, 
       {pend.length > 0 && (
         <div className="g-alert-banner">
           <FileText size={16} />
-          <span><b>{pend.length} serviço(s) concluído(s) sem relatório.</b> Cobre o relatório da empresa.</span>
+          <span><b>{pend.length} serviço(s) concluído(s) há {REL_PRAZO_DIAS}+ dias sem relatório recebido.</b> Cobre o relatório da empresa.</span>
           <button className="g-btn" style={{ marginLeft: "auto" }} onClick={() => setRelAberto((v) => !v)}>{relAberto ? "Ocultar lista" : "Ver lista"}</button>
+          {irServicos && <button className="g-btn" onClick={irServicos}>Abrir em Serviços</button>}
         </div>
       )}
       {pend.length > 0 && relAberto && (
@@ -5085,7 +5169,7 @@ function ResumoEmailManutencao({ docagemItems, tmFailures, workPackages, plannin
         { key: "d", cells: ["Failure Reports sem nenhuma tratativa", gaps.filter((g) => g.n === 3).length], auto: gaps.some((g) => g.n === 3) ? "Priorizar abertura de job/action" : "—" },
       ] });
     const aten = [];
-    if (venc.length) aten.push(`${venc.length} job(s) vencido(s) no TM Master — definir onde serão executados (Mapear → Analisar → Programar).`);
+    if (venc.length) aten.push(`${venc.length} job(s) vencido(s) no TM Master — definir onde serão executados (Mapeamento).`);
     if (gaps.some((g) => g.noJob)) aten.push(`${gaps.filter((g) => g.noJob).length} Failure Report(s) sem job — abrir job ONE no TM.`);
     if (abertos.some((p) => !p._d.length)) aten.push(`${abertos.filter((p) => !p._d.length).length} item(ns) mapeado(s) sem decisão.`);
     if (rr90) aten.push(`${rr90} item(ns) em Reparo e Retorno há mais de 90 dias.`);
@@ -5323,18 +5407,19 @@ function PlanoAcaoBordoView({ planningItems, docagemItems, planosBordo, setPlano
   );
 }
 
-function ServicesView({ workPackages, updWp, remWp, repeatWp, expandedWp, setExpandedWp, setReportFn, setExportXlsxFn, newRowId }) {
+function ServicesView({ portCallMeta, pcLabel, workPackages, updWp, remWp, repeatWp, expandedWp, setExpandedWp, setReportFn, setExportXlsxFn, newRowId }) {
   React.useEffect(() => {
     if (!newRowId) return;
     const el = document.getElementById(`row-${newRowId}`);
     if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [newRowId]);
   const [sort, setSort] = useState({ key: null, dir: 1 });
-  const [sf, setSf] = useState({ empresa: "", rc: "", manutencao: "", status: "Todos", portCall: "", dataInicio: "", dataFim: "" });
-  const hasActiveFilter = sf.empresa || sf.rc || sf.manutencao || sf.status !== "Todos" || sf.portCall || sf.dataInicio || sf.dataFim;
+  const [sf, setSf] = useState({ empresa: "", rc: "", manutencao: "", status: "Todos", portCall: "", dataInicio: "", dataFim: "", relatorio: "Todos" });
+  const hasActiveFilter = sf.relatorio !== "Todos" || sf.empresa || sf.rc || sf.manutencao || sf.status !== "Todos" || sf.portCall || sf.dataInicio || sf.dataFim;
 
-  const dateKeyOf = (dt) => (dt ? dt.slice(0, 10) : null);
+  const dateKeyOf = (dt) => (dt ? pcRaiz(dt.slice(0, 10), portCallMeta) : null);
   const portCallLabel = (dk) => {
+    if (pcLabel) return pcLabel(dk);
     const d = new Date(`${dk}T12:00:00`);
     return `Port Call ${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}`;
   };
@@ -5364,12 +5449,14 @@ function ServicesView({ workPackages, updWp, remWp, repeatWp, expandedWp, setExp
         (!sf.rc || norm(w.rc).includes(norm(sf.rc))) &&
         (!sf.manutencao || norm(w.name).includes(norm(sf.manutencao))) &&
         (sf.status === "Todos" || w.status === sf.status) &&
+        (sf.relatorio === "Todos" || (sf.relatorio === "Pendentes" ? relPend(w) : sf.relatorio === `Pendentes há ${REL_PRAZO_DIAS}+ dias` ? relAtrasado(w) : (w.status === "Concluído" && !!w.concluidoEm && !!w.relatorioEm))) &&
         (!sf.portCall || dk === sf.portCall) &&
         (!sf.dataInicio || !dk || dk >= sf.dataInicio) &&
         (!sf.dataFim || !dk || dk <= sf.dataFim)
       );
     });
   }, [workPackages, sf]);
+  const nRelPend = useMemo(() => workPackages.filter(relPend).length, [workPackages]);
   const [mostrarPassadosSv, setMostrarPassadosSv] = useState(false);
   const pcPassado = useMemo(() => {
     const fim = {};
@@ -5378,7 +5465,7 @@ function ServicesView({ workPackages, updWp, remWp, repeatWp, expandedWp, setExp
     Object.keys(fim).forEach((dk) => { r[dk] = dk < todayISO() && new Date(fim[dk]).getTime() < agora; });
     return r;
   }, [workPackages]);
-  const visiveis = useMemo(() => (mostrarPassadosSv || sf.portCall || sf.dataInicio || sf.dataFim ? filtered : filtered.filter((w) => !pcPassado[dateKeyOf(w.start)])), [filtered, mostrarPassadosSv, pcPassado, sf]);
+  const visiveis = useMemo(() => (mostrarPassadosSv || sf.relatorio !== "Todos" || sf.portCall || sf.dataInicio || sf.dataFim ? filtered : filtered.filter((w) => !pcPassado[dateKeyOf(w.start)])), [filtered, mostrarPassadosSv, pcPassado, sf]);
   const nPassadosOcultos = filtered.length - visiveis.length;
   const sorted = useMemo(() => sortRows(visiveis, sort), [visiveis, sort]);
   const [groupByPc, setGroupByPc] = useState(true);
@@ -5460,6 +5547,12 @@ function ServicesView({ workPackages, updWp, remWp, repeatWp, expandedWp, setExp
           </select>
         </div>
         <div className="g-field">
+          <label>Relatório do serviço {nRelPend > 0 && <b style={{ color: "var(--crit)" }}>({nRelPend} pendente{nRelPend > 1 ? "s" : ""})</b>}</label>
+          <select value={sf.relatorio} onChange={(e) => setSf((p) => ({ ...p, relatorio: e.target.value }))} style={{ minWidth: 170 }}>
+            {["Todos", "Pendentes", `Pendentes há ${REL_PRAZO_DIAS}+ dias`, "Recebidos"].map((o) => <option key={o}>{o}</option>)}
+          </select>
+        </div>
+        <div className="g-field">
           <label>Port Call</label>
           <select value={sf.portCall} onChange={(e) => setSf((p) => ({ ...p, portCall: e.target.value }))} style={{ minWidth: 140 }}>
             <option value="">Todos</option>
@@ -5513,6 +5606,7 @@ function ServicesView({ workPackages, updWp, remWp, repeatWp, expandedWp, setExp
               <SortTh sortKey="empresa" sort={sort} setSort={setSort} style={{ minWidth: 140 }}>Empresa</SortTh>
               <SortTh sortKey="status" sort={sort} setSort={setSort} style={{ minWidth: 170 }}>Status</SortTh>
               <SortTh sortKey="progress" sort={sort} setSort={setSort} style={{ minWidth: 150 }}>Progresso</SortTh>
+              <th style={{ minWidth: 150 }}>Relatório</th>
               <th style={{ width: 90 }}></th>
             </tr>
           </thead>
@@ -5560,6 +5654,14 @@ function ServicesView({ workPackages, updWp, remWp, repeatWp, expandedWp, setExp
                         <span style={{ fontSize: 10, color: "var(--text-faint)" }}>%</span>
                       </div>
                     </td>
+                    <td style={{ minWidth: 150 }}>
+                      {w.status === "Concluído" && w.concluidoEm ? (
+                        <label style={{ display: "flex", gap: 6, alignItems: "flex-start", fontSize: 12, cursor: "pointer" }} title={`Marque quando o relatório do serviço chegar. Prazo: ${REL_PRAZO_DIAS} dias após a conclusão.`}>
+                          <input type="checkbox" checked={!!w.relatorioEm} onChange={(e) => updWp(i, "relatorioEm", e.target.checked ? todayISO() : undefined)} style={{ marginTop: 2 }} />
+                          <span>{w.relatorioEm ? <span style={{ color: "var(--ok)", fontWeight: 600 }}>Relatório recebido<br /><span className="g-muted" style={{ fontWeight: 400 }}>{fmtDataCompleta(w.relatorioEm)}</span></span> : <span style={{ color: relAtrasado(w) ? "var(--crit)" : "var(--warn)", fontWeight: 600 }}>Relatório pendente<br /><span style={{ fontWeight: 400 }}>concluído há {relDias(w)} d{relAtrasado(w) ? " — cobrar!" : ` (prazo ${REL_PRAZO_DIAS} d)`}</span></span>}</span>
+                        </label>
+                      ) : <span className="g-muted">—</span>}
+                    </td>
                     <td style={{ whiteSpace: "nowrap" }}>
                       {w.status !== "Concluído" && w.status !== "Cancelado" && (
                         <span className="g-btn ghost" onClick={() => repeatWp(w)} title="Ainda não concluído — repetir esta linha para outra data">🔁</span>
@@ -5573,7 +5675,7 @@ function ServicesView({ workPackages, updWp, remWp, repeatWp, expandedWp, setExp
                   {isOpen && (
                     <tr className="g-expand-row">
                       <td></td>
-                      <td colSpan={5} style={{ padding: "10px 8px 16px 8px" }}>
+                      <td colSpan={6} style={{ padding: "10px 8px 16px 8px" }}>
                         <div className="g-panel-title" style={{ marginBottom: 8 }}>Dados Gerais</div>
                         <div className="g-flex" style={{ flexWrap: "wrap", gap: 14, marginBottom: 14 }}>
                           <div className="g-field"><label>Data</label><EDate value={(w.start || "").slice(0, 10)} onChange={(v) => setDateKeepTime(i, w, v)} /></div>
@@ -6011,6 +6113,26 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     </>
   );
 
+  const etapa1Quick = (
+    <>
+      <div className="g-panel" style={{ borderLeft: "4px solid var(--teal)" }}>
+        <div className="g-panel-head"><span className="g-panel-title">Lançamento rápido — digite e aperte Enter</span></div>
+        <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr 1fr 1fr 2fr 1fr auto", gap: 8, alignItems: "end" }}>
+          <div className="g-field"><label>Manutenção *</label><input value={nv.nome} onChange={(e) => setNv((p) => ({ ...p, nome: e.target.value }))} onKeyDown={enter} placeholder="ex.: Troca do selo da bomba 2" /></div>
+          <div className="g-field"><label>Origem</label><select value={nv.origem} onChange={(e) => setNv((p) => ({ ...p, origem: e.target.value }))}>{FUNIL_ORIGENS.map((o) => <option key={o}>{o}</option>)}</select></div>
+          <div className="g-field"><label>Categoria</label><select value={nv.cat} onChange={(e) => setNv((p) => ({ ...p, cat: e.target.value }))}><option value="">—</option>{FUNIL_CATEGORIAS.map((o) => <option key={o}>{o}</option>)}</select></div>
+          <div className="g-field"><label>Área / localização</label><input value={nv.area} onChange={(e) => setNv((p) => ({ ...p, area: e.target.value }))} onKeyDown={enter} /></div>
+          <div className="g-field"><label>Empresa</label><input value={nv.empresa} onChange={(e) => setNv((p) => ({ ...p, empresa: e.target.value }))} onKeyDown={enter} /></div>
+          <div className="g-field"><label>Plano de ação</label><input value={nv.plano} onChange={(e) => setNv((p) => ({ ...p, plano: e.target.value }))} onKeyDown={enter} /></div>
+          <div className="g-field"><label>Impacto</label><select value={nv.impacto} onChange={(e) => setNv((p) => ({ ...p, impacto: e.target.value }))} disabled={nv.origem === "DNV"}>{IMPACT_LEVELS.map((o) => <option key={o}>{o}</option>)}</select></div>
+          <button className="g-btn primary g-keep" onClick={adicionar}><Plus size={14} />Adicionar</button>
+        </div>
+        {msg && <div className="g-muted" style={{ fontSize: 12, marginTop: 6 }}>{msg}</div>}
+        <div className="g-muted" style={{ fontSize: 11, marginTop: 6 }}>Todos os itens mapeados (inclusive os de Mapeados para Execução e DNV já cadastrados) aparecem aqui automaticamente — esta é a lista única de tudo o que está mapeado.</div>
+      </div>
+    </>
+  );
+
   const etapaDoc = (
     <>
       <div className="g-alert" style={{ background: "rgba(139,92,246,0.08)", borderColor: "rgba(139,92,246,0.35)", color: "var(--accent)" }}><div>Aqui ficam os itens do Mapeamento total com a categoria <strong>Docagem</strong> (de qualquer origem). Para dar baixa use <strong>✓ Baixa</strong>: o item conclui em todas as categorias e, se houver outro item com o mesmo nome (ex.: TM Master e DNV), o sistema oferece concluir todos juntos.</div></div>
@@ -6298,10 +6420,185 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     </>
   );
 
+
+  /* ================= PLANEJAMENTO — TABELA ÚNICA + PAINEL LATERAL ================= */
+  const [funil, setFunil] = useState("todos");
+  const [sel, setSel] = useState(null);
+  const [ord, setOrd] = useState({ key: null, dir: 1 });
+  const [pcNovo, setPcNovo] = useState("");
+  const IMP_COR = { "Baixo": "#16a34a", "Médio": "#ca8a04", "Alto": "#ea580c", "Crítico": "#dc2626" };
+  /* troca de origem em qualquer item; passar de/para DNV move o item entre as listas (mantém id, execuções e material) */
+  const trocarOrigem = (r, nova) => {
+    if (nova === r.origem) return;
+    if (r.src === "V") { set(r, { origem: nova }); return; }
+    const raw = r.raw || {};
+    if (r.src === "M" && nova === "DNV") {
+      setPlanningItems((arr) => arr.filter((x) => x.id !== r.id));
+      setDocagemItems((arr) => [...arr, { ...raw, localizacao: raw.departamento || "", necessitaMaterial: !!raw.precisaMaterial, poRelacionada: raw.poMaterial || "" }]);
+      setSel("D:" + r.id);
+    } else if (r.src === "D" && nova !== "DNV") {
+      setDocagemItems((arr) => arr.filter((x) => x.id !== r.id));
+      setPlanningItems((arr) => [...arr, { ...raw, origem: nova, departamento: raw.localizacao || "", precisaMaterial: !!raw.necessitaMaterial, poMaterial: raw.poRelacionada || "" }]);
+      setSel("M:" + r.id);
+    } else set(r, { origem: nova });
+  };
+  const etapaDe = (r) => (r.status === "Concluído" ? "Concluído" : r.status === "Cancelado" ? "Cancelado" : r.execs.length ? "Programado" : r.decs.length ? "Para programar" : "Para analisar");
+  const ETAPA_COR = { "Para analisar": ["#fee9c9", "#9a6200"], "Para programar": ["#e4dcfa", "#5b21b6"], "Programado": ["#d6f1e0", "#166534"], "Concluído": ["#e2e8f0", "#475569"], "Cancelado": ["#f1f5f9", "#94a3b8"] };
+  const ORIG_COR = { "Bordo": "#2563eb", "TM Master": "#0d9488", "Inspeção": "#0891b2", "Failure Report": "#d97706", "DNV": "#7c3aed", "Main Deck": "#475569" };
+  const baseB = rows.filter((r) => (!f.busca || [r.nome, r.area, r.empresa, r.origem, r.plano, r.info].some((v) => norm(v).includes(norm(f.busca)))) && (!f.origens.length || f.origens.includes(r.origem)) && (!f.cats.length || r.cats.some((c) => f.cats.includes(c)) || (f.cats.includes("Sem categoria") && !r.cats.length)) && (!f.areas.length || f.areas.includes(String(r.area || "").trim() || "Sem área")) && (!f.mats.length || f.mats.includes(r.material ? "Sim" : "Não")));
+  const abertosB = baseB.filter(funilAberto);
+  const cnt = { analisar: abertosB.filter((r) => etapaDe(r) === "Para analisar").length, programar: abertosB.filter((r) => etapaDe(r) === "Para programar").length, programados: abertosB.filter((r) => etapaDe(r) === "Programado").length, docagem: abertosB.filter((r) => r.cats.includes("Docagem")).length, concluidos: baseB.filter((r) => !funilAberto(r)).length, todos: abertosB.length };
+  const funilEf = soDoc ? "docagem" : funil;
+  const listaB0 = funilEf === "analisar" ? abertosB.filter((r) => etapaDe(r) === "Para analisar") : funilEf === "programar" ? abertosB.filter((r) => etapaDe(r) === "Para programar") : funilEf === "programados" ? abertosB.filter((r) => etapaDe(r) === "Programado") : funilEf === "docagem" ? abertosB.filter((r) => r.cats.includes("Docagem")) : funilEf === "concluidos" ? baseB.filter((r) => !funilAberto(r)) : abertosB;
+  const pcTxt = (r) => (r.execs.length ? r.execs.map((e) => (e.pc ? portCallLabel(e.pc) : "")).filter(Boolean).join(" + ") : "");
+  const valOrd = { nome: (r) => r.nome, etapa: (r) => etapaDe(r), origem: (r) => r.origem, cat: (r) => r.cats.join(" "), area: (r) => r.area || "", crit: (r) => String(IMPACT_LEVELS.indexOf(r.impacto) + 1), mat: (r) => (r.material ? "Sim" : "Não"), dec: (r) => r.decs.join(" "), pc: (r) => r.execs.map((e) => e.pc).filter(Boolean).sort()[0] || "9999", status: (r) => r.status || "" };
+  const listaB = [...listaB0].sort((a, b) => (ord.key ? String(valOrd[ord.key](a)).localeCompare(String(valOrd[ord.key](b)), "pt", { numeric: true }) * ord.dir : ordO(a.origem) - ordO(b.origem)));
+  const addExecTodos = (r, pcDia) => {
+    if (!pcDia || r.execs.some((e) => e.pc === pcDia)) return;
+    const doDia = flatTodos.filter((x) => x.e.pc === pcDia);
+    const ordem = Math.max(0, ...doDia.map((x) => Number(x.e.ordem) || 0)) + 1;
+    const fimMax = doDia.map((x) => x.e.fim).filter(Boolean).sort().pop();
+    const ini = fimMax || funilIni(pcDia, portCallMeta);
+    const nova = { id: uid("EX"), pc: pcDia, ini, fim: funilSomaH(ini, durEfH(r.decs, r.duracaoH)), ordem, pct: 0, conf: false, serviceId: null };
+    if (r.src === "V") set(r, { execucoes: [nova] });
+    else setExecs(r, (list) => [...list, nova]);
+  };
+  const selR = sel ? rows.find((x) => x.key === sel || (sel.startsWith("V:") && x.refKey === sel.slice(2)) || (x.src !== "V" && x.id === (sel.split(":")[1]))) : null;
+  const fld = (lbl, el, st) => <div className="g-field" style={{ marginBottom: 8, ...st }}><label style={{ fontSize: 10.5, textTransform: "uppercase" }}>{lbl}</label>{el}</div>;
+  const drawer = selR && (() => {
+    const r = selR; const w = r.raw || {};
+    const campM = (lbl, val, k, tipo) => fld(lbl, <BufInput style={inp} type={tipo || "text"} value={val || ""} onChange={(e) => set(r, { [k]: e.target.value })} />, { flex: 1, minWidth: 120 });
+    const lstA = aprovsDe(w); const setA = (nl) => set(r, { matAprovs: nl });
+    return (
+      <div style={{ position: "fixed", right: 18, top: 86, bottom: 18, width: 440, zIndex: 60, background: "var(--panel, #fff)", border: "1px solid var(--border)", borderRadius: 12, boxShadow: "0 14px 40px rgba(20,30,60,.28)", display: "flex", flexDirection: "column" }}>
+        <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--border)", display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start" }}>
+          <div><div style={{ fontWeight: 800, fontSize: 14 }}>{r.nome}</div><div className="g-muted" style={{ fontSize: 11.5 }}>{etapaDe(r)} · {r.origem}{r.cats.length ? ` · ${r.cats.join(", ")}` : ""}</div>{r.info && <div className="g-muted" style={{ fontSize: 11, marginTop: 2 }}>{r.info}</div>}</div>
+          <span className="g-btn ghost" onClick={() => setSel(null)} title="Fechar"><X size={15} /></span>
+        </div>
+        <div style={{ padding: "12px 16px", overflow: "auto", flex: 1 }}>
+          {fld("Manutenção", <TextoAuto style={inp} value={r.nome} onChange={(v) => set(r, { nome: v })} />)}
+          <div style={{ display: "flex", gap: 8 }}>
+            {fld("Origem", <select style={inp} value={r.origem} onChange={(e) => trocarOrigem(r, e.target.value)}>{FUNIL_ORIGENS.filter((o) => r.src !== "V" || o !== "DNV").map((o) => <option key={o}>{o}</option>)}</select>, { flex: 1 })}
+            {fld("Impacto", <select style={{ ...inp, fontWeight: 700, color: IMP_COR[r.impacto] }} value={r.impacto === "—" ? "" : r.impacto} onChange={(e) => set(r, { impacto: e.target.value })}><option value="">—</option>{IMPACT_LEVELS.map((o) => <option key={o}>{o}</option>)}</select>, { flex: 1 })}
+          </div>
+          {fld("Categoria", <ChipsLista valores={r.cats} opcoes={FUNIL_CATEGORIAS} vazio onChange={(v) => set(r, { categoria: v })} />)}
+          <div style={{ display: "flex", gap: 8 }}>{fld("Área / localização", <TextoAuto style={inp} value={r.area} onChange={(v) => set(r, { area: v })} />, { flex: 1 })}{fld("Empresa", <TextoAuto style={inp} value={r.empresa} onChange={(v) => set(r, { empresa: v })} />, { flex: 1 })}</div>
+          {fld("Plano de ação", <TextoAuto style={{ ...inp, borderColor: String(r.plano).trim() ? undefined : "var(--warn)" }} value={r.plano} onChange={(v) => set(r, { plano: v })} placeholder="o que será feito" />)}
+          <div style={{ borderTop: "1px solid var(--border)", margin: "10px 0 8px", paddingTop: 8, fontWeight: 700, fontSize: 12 }}>Análise</div>
+          {fld("Decisão (onde será feito)", <ChipsLista valores={r.decs} opcoes={FUNIL_DECISOES} cores={FUNIL_DEC_COR} vazio placeholder="— escolher decisão —" onChange={(v) => set(r, { decisao: v })} />)}
+          <div style={{ display: "flex", gap: 8 }}>{fld("Duração estimada", (
+            r.decs.includes("Em Operação")
+          ? <div style={{ display: "flex", alignItems: "center", gap: 4 }}><input style={inp} type="number" min="1" step="1" title="Em Operação: duração em dias (padrão 14)" value={Number(r.duracaoH) > 0 ? Math.round(Number(r.duracaoH) / 24 * 100) / 100 : 14} onChange={(e) => set(r, { duracaoH: e.target.value === "" ? "" : Number(e.target.value) * 24 })} /><span style={{ fontSize: 10.5 }}>dias</span></div>
+          : <input style={inp} type="number" min="0" step="0.5" value={r.duracaoH} onChange={(e) => set(r, { duracaoH: e.target.value })} />
+          ), { width: 130 })}{fld("Análise / observação", <input style={inp} value={r.analise} onChange={(e) => set(r, { analise: e.target.value })} />, { flex: 1 })}</div>
+          <div style={{ borderTop: "1px solid var(--border)", margin: "10px 0 8px", paddingTop: 8, fontWeight: 700, fontSize: 12 }}>Programação (Port Call)</div>
+          {r.execs.map((e) => <div key={e.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "rgba(34,197,94,.08)", border: "1px solid var(--border)", borderRadius: 6, padding: "4px 8px", marginBottom: 4, fontSize: 12 }}><span>📅 <b>{e.pc ? portCallLabel(e.pc) : "—"}</b>{e.conf ? " · em Serviços" : ""} · {Number(e.pct) || 0}%</span>{r.src !== "V" && <span className="g-btn ghost danger" title="Tirar do Port Call" onClick={() => tirarExec(r, e)}>×</span>}</div>)}
+          <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+            <select style={inp} value={pcNovo || destPc} onChange={(e) => setPcNovo(e.target.value)}><option value="">— escolher Port Call —</option>{pcsTodos.map((d) => <option key={d} value={d}>{portCallLabel(d)}</option>)}</select>
+            <button className="g-btn primary g-keep" onClick={() => { addExecTodos(r, pcNovo || destPc); setPcNovo(""); }}>Programar</button>
+          </div>
+          <div style={{ borderTop: "1px solid var(--border)", margin: "10px 0 8px", paddingTop: 8, fontWeight: 700, fontSize: 12 }}>Material</div>
+          {fld("Precisa de material?", <select style={{ ...inp, fontWeight: 700, color: r.material ? "var(--warn)" : undefined }} value={r.material ? "Sim" : "Não"} onChange={(e) => set(r, { material: e.target.value === "Sim" })}><option>Não</option><option>Sim</option></select>, { width: 150 })}
+          {r.material && <>
+            <div style={{ display: "flex", gap: 8 }}>{campM("GNSI", w.matGnsi, "matGnsi")}{campM("Criação GNSI", w.matGnsiData, "matGnsiData", "date")}</div>
+            <div style={{ display: "flex", gap: 8 }}>{campM("RC", w.matRc, "matRc")}{campM("Criação RC", w.matRcData, "matRcData", "date")}</div>
+            <div style={{ display: "flex", gap: 8 }}>{campM("PO", r.po, "po")}{campM("Criação PO", w.matPoData, "matPoData", "date")}</div>
+            {fld("Aprovadores e data de aprovação", <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              {lstA.map((a, k) => <div key={k} style={{ display: "flex", gap: 4, alignItems: "center" }}><TextoAuto style={{ ...inp, flex: 1 }} value={a.nome || ""} placeholder="nome do aprovador" onChange={(v) => setA(lstA.map((x, q) => (q === k ? { ...x, nome: v } : x)))} /><BufInput style={{ ...inp, width: 124 }} type="date" value={a.data || ""} onChange={(e) => setA(lstA.map((x, q) => (q === k ? { ...x, data: e.target.value } : x)))} /><span className="g-btn ghost danger" onClick={() => setA(lstA.filter((_, q) => q !== k))}>×</span></div>)}
+              <span className="g-btn g-keep" style={{ fontSize: 11, padding: "2px 8px", width: "fit-content" }} onClick={() => setA([...lstA, { nome: "", data: "" }])}>+ aprovador</span></div>)}
+          </>}
+        </div>
+        <div style={{ padding: "10px 16px", borderTop: "1px solid var(--border)", display: "flex", gap: 8, alignItems: "center" }}>
+          <select style={{ ...inp, width: 150 }} value={r.status} onChange={(e) => set(r, { status: e.target.value })}>{PLAN_STATUS.map((o) => <option key={o}>{o}</option>)}</select>
+          {funilAberto(r) && <button className="g-btn g-keep" onClick={() => darBaixa(r)} title="Concluir — vale para todas as categorias e itens com o mesmo nome">✓ Dar baixa</button>}
+          <span style={{ marginLeft: "auto" }}><button className="g-btn g-keep danger" onClick={() => { apagar(r); setSel(null); }}><Trash2 size={13} /> Excluir</button></span>
+        </div>
+      </div>
+    );
+  })();
+  const tabelaB = (
+    <div className="g-panel">
+      <div className="g-table-wrap" style={{ maxHeight: 640, overflow: "auto" }}>
+        <table className="g-table tbl-modern">
+          <thead><tr>
+            <SortTh sortKey="nome" sort={ord} setSort={setOrd} style={{ minWidth: 260 }}>Manutenção</SortTh>
+            <SortTh sortKey="etapa" sort={ord} setSort={setOrd}>Etapa</SortTh>
+            <SortTh sortKey="origem" sort={ord} setSort={setOrd}>Origem</SortTh>
+            <SortTh sortKey="crit" sort={ord} setSort={setOrd}>Impacto</SortTh>
+            <SortTh sortKey="cat" sort={ord} setSort={setOrd}>Categoria</SortTh>
+            <SortTh sortKey="area" sort={ord} setSort={setOrd}>Área</SortTh>
+            <SortTh sortKey="mat" sort={ord} setSort={setOrd}>Material</SortTh>
+            <SortTh sortKey="dec" sort={ord} setSort={setOrd}>Decisão</SortTh>
+            <SortTh sortKey="pc" sort={ord} setSort={setOrd}>Port Call</SortTh>
+            <SortTh sortKey="status" sort={ord} setSort={setOrd}>Status</SortTh>
+          </tr></thead>
+          <tbody>
+            {listaB.length === 0 && <tr><td colSpan={10} className="g-muted" style={{ textAlign: "center", padding: 18 }}>Nenhum item neste filtro.</td></tr>}
+            {listaB.map((r) => {
+              const [bg, fg] = ETAPA_COR[etapaDe(r)] || ETAPA_COR["Para analisar"]; const aberto = selR && selR.key === r.key;
+              return (
+                <tr key={r.key} className="g-row tbl-row" onClick={() => setSel(r.key)} style={{ cursor: "pointer", background: aberto ? "rgba(59,130,246,.10)" : undefined }}>
+                  <td style={{ whiteSpace: "normal" }}><b>{r.nome}</b>{r.info && <div className="g-muted" style={{ fontSize: 10.5 }}>{r.info}</div>}</td>
+                  <td><span style={{ fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 10, background: bg, color: fg, whiteSpace: "nowrap" }}>{etapaDe(r)}</span></td>
+                  <td><span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: ORIG_COR[r.origem] || "#64748b", color: "#fff", whiteSpace: "nowrap" }}>{r.origem}</span></td>
+                  <td>{r.impacto && r.impacto !== "—" ? <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: IMP_COR[r.impacto] || "#64748b", color: "#fff" }}>{r.impacto}</span> : <span className="g-muted">—</span>}</td>
+                  <td style={{ whiteSpace: "normal" }}>{r.cats.length ? r.cats.join(", ") : <span style={{ color: "var(--warn)" }}>definir</span>}</td>
+                  <td style={{ whiteSpace: "normal" }}>{r.area || <span className="g-muted">—</span>}</td>
+                  <td>{r.material ? <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#fff3d6", color: "#9a6200" }}>Sim</span> : <span className="g-muted">Não</span>}</td>
+                  <td style={{ whiteSpace: "normal" }}>{r.decs.length ? r.decs.join(" · ") : <span className="g-muted">— escolher —</span>}</td>
+                  <td style={{ whiteSpace: "normal" }}>{pcTxt(r) || <span className="g-muted">—</span>}</td>
+                  <td>{r.status}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+  const FUN = [["analisar", "① Para analisar", "sem decisão"], ["programar", "② Para programar", "decidido, sem Port Call"], ["programados", "③ Programados", "com Port Call"], ["docagem", "🚢 Docagem", "categoria Docagem"], ["concluidos", "✓ Concluídos", "e cancelados"], ["todos", "Todos em aberto", "visão geral"]];
+  const funilBar = !soDoc && (
+    <div style={{ display: "flex", marginBottom: 12, flexWrap: "wrap" }}>
+      {FUN.map(([k, t, sub], idx) => (
+        <div key={k} onClick={() => setFunil(k)} style={{ flex: 1, minWidth: 150, cursor: "pointer", padding: "10px 14px", border: "1px solid var(--border)", marginLeft: idx ? -1 : 0, background: funil === k ? "var(--teal, #3b82f6)" : "var(--panel, #fff)", color: funil === k ? "#fff" : undefined, borderRadius: idx === 0 ? "10px 0 0 10px" : idx === FUN.length - 1 ? "0 10px 10px 0" : 0 }}>
+          <div style={{ fontSize: 22, fontWeight: 800, lineHeight: 1.1 }}>{cnt[k]}</div>
+          <div style={{ fontSize: 12, fontWeight: 600 }}>{t}</div><div style={{ fontSize: 10.5, opacity: 0.8 }}>{sub}</div>
+        </div>
+      ))}
+    </div>
+  );
+  const filtrosB = (
+    <div className="g-filterbar" style={{ padding: "10px 16px", marginBottom: 12, borderRadius: 6 }}>
+      <div className="g-field"><label>Buscar</label><input type="text" value={f.busca} onChange={(e) => setF((p) => ({ ...p, busca: e.target.value }))} placeholder="nome, área, empresa…" /></div>
+      <div className="g-field"><label>Origem</label><MultiSelectStatus options={FUNIL_ORIGENS} selected={f.origens} onChange={(v) => setF((p) => ({ ...p, origens: v }))} /></div>
+      <div className="g-field"><label>Categoria</label><MultiSelectStatus options={[...FUNIL_CATEGORIAS, "Sem categoria"]} selected={f.cats} onChange={(v) => setF((p) => ({ ...p, cats: v }))} /></div>
+      <div className="g-field"><label>Área / localização</label><MultiSelectStatus options={[...new Set(rows.map((r) => String(r.area || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt")).concat("Sem área")} selected={f.areas} onChange={(v) => setF((p) => ({ ...p, areas: v }))} /></div>
+      <div className="g-field"><label>Material?</label><MultiSelectStatus options={["Sim", "Não"]} selected={f.mats} onChange={(v) => setF((p) => ({ ...p, mats: v }))} /></div>
+      <div className="g-field" style={{ marginLeft: "auto", justifyContent: "flex-end", flexDirection: "row", gap: 8 }}>
+        <button className="g-btn g-keep" onClick={() => { setReportFn && setReportFn(null); setExportXlsxFn && setExportXlsxFn(null); setStage("crono"); }}>📅 Cronograma por Port Call</button>
+        <button className="g-btn g-keep" onClick={exportarTabela} title="Exporta todos os itens no formato do modelo de importação">📊 Exportar tabela (Excel)</button>
+      </div>
+    </div>
+  );
+
+  const etapaB = (
+    <>
+      <div className="g-panel" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 12.5 }}>Importar em lote: baixe o modelo, preencha e importe. Itens que já existem (mesmo ID ou nome) são atualizados com os dados da planilha.</span>
+        <span style={{ display: "flex", gap: 8 }}>
+          <button className="g-btn" onClick={baixarModeloMapa}>Baixar modelo</button>
+          <label className="g-btn" style={{ cursor: "pointer" }}>Importar planilha<input type="file" accept=".xlsx,.xls,.csv" style={{ display: "none" }} onChange={(e) => { importarMapa(e.target.files[0]); e.target.value = ""; }} /></label>
+        </span>
+      </div>
+      {funilBar}
+      {filtrosB}
+      {tabelaB}
+      {drawer}
+    </>
+  );
   return (
     <>
-      {!soDoc && cab}
-      {soDoc ? etapaDoc : stage === "mapa" ? etapa1 : stage === "analise" ? etapa2 : etapa3}
+      {soDoc ? <>{filtrosB}{tabelaB}{drawer}</> : stage === "crono" ? <><div style={{ marginBottom: 10 }}><button className="g-btn g-keep" onClick={() => { setReportFn && setReportFn(null); setExportXlsxFn && setExportXlsxFn(null); setStage("mapa"); }}>← Voltar à tabela de planejamento</button></div>{etapa3}</> : <>{etapa1Quick}{etapaB}</>}
     </>
   );
 }
@@ -6317,7 +6614,7 @@ function PlanejamentoView({ setPortCallMeta, workPackages, updWp, materials, set
   const docagemFileRef = useRef(null);
   const todayKey = todayISO();
 
-  const dateKeyOf = (dt) => (dt ? dt.slice(0, 10) : null);
+  const dateKeyOf = (dt) => (dt ? pcRaiz(dt.slice(0, 10), portCallMeta) : null);
   const materiaisPendentesDe = (serviceId) => materials.filter((m) => m.wp === serviceId && !["Recebido", "Entregue a bordo"].includes(m.status));
 
   React.useEffect(() => {
@@ -6505,7 +6802,8 @@ function PlanejamentoView({ setPortCallMeta, workPackages, updWp, materials, set
   return (
     <>
       <div className="g-mode-toggle" style={{ marginBottom: 16, width: "fit-content", display: soDocagem ? "none" : undefined }}>
-        <button className={planSubTab === "funil" ? "active" : ""} onClick={() => { setReportFn(null); setExportXlsxFn(null); setPlanSubTab("funil"); }}>Mapear → Analisar → Programar</button>
+        <button className={planSubTab === "funil" && funilStage !== "crono" ? "active" : ""} onClick={() => { setReportFn(null); setExportXlsxFn(null); setPlanSubTab("funil"); setFunilStage("mapa"); }}>Mapeamento</button>
+        <button className={planSubTab === "funil" && funilStage === "crono" ? "active" : ""} onClick={() => { setReportFn(null); setExportXlsxFn(null); setPlanSubTab("funil"); setFunilStage("crono"); }}>Cronograma</button>
         <button className={planSubTab === "docagemcat" ? "active" : ""} onClick={() => { setReportFn(null); setExportXlsxFn(null); setPlanSubTab("docagemcat"); }}>Docagem</button>
       </div>
 
@@ -6535,7 +6833,7 @@ function PlanejamentoView({ setPortCallMeta, workPackages, updWp, materials, set
           <div className="g-alert" style={{ background: "rgba(37,104,160,0.08)", borderColor: "rgba(37,104,160,0.35)", color: "var(--accent)" }}>
             Cadastre aqui toda manutenção que você precisa mapear — mesmo sem saber ainda quando ela vai acontecer.
             O item só vira Serviço (aba Serviços e Port Call) quando for <strong>confirmado no Cronograma</strong>,
-            na aba “Mapear → Analisar → Programar”. A Data de Execução abaixo é apenas uma previsão informativa.
+            na aba “Mapeamento”. A Data de Execução abaixo é apenas uma previsão informativa.
           </div>
 
           <div className="g-filterbar" style={{ padding: "12px 16px", marginBottom: 14, borderRadius: 6 }}>
