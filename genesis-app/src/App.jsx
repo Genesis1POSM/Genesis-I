@@ -2249,7 +2249,7 @@ function Genesis({ currentUser, onLogout, readOnly: readOnlyBase, editTabs, user
       if (dueRow.linkedPlanId) return;
       const planId = uid("PLAN");
       setPlanningItems((prev) => [...prev, {
-        id: planId,
+        id: planId, origem: "TM Master",
         nome: dueRow.jobName || dueRow.component || "Item TM Master",
         departamento: dueRow.department || "", empresa: "",
         descricaoProblema: [dueRow.component, dueRow.jobName].filter(Boolean).join(" — "),
@@ -5783,13 +5783,6 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     const mats = new Set(planningItems.map((p) => p.refKey).filter(Boolean));
     const jobs = new Set(planningItems.filter((p) => p.jobNo).map((p) => `${bordoNorm(p.jobTipo)}|${bordoNorm(p.jobNo)}`));
     const dias = (d) => (d.diffValue !== null && d.diffValue !== undefined && d.diffUnit === "D" ? d.diffValue : (d.dueDate ? -frDias(d.dueDate, hoje) : null));
-    (tmDue || []).forEach((d) => {
-      const dd = dias(d); if (dd === null || dd > 60) return;
-      const jk = `${bordoNorm(d.jobType)}|${bordoNorm(d.jobNo)}`; const ref = "T:" + jk;
-      if (mats.has(ref) || jobs.has(jk) || out.some((o) => o.refKey === ref)) return;
-      out.push({ key: "V:" + ref, refKey: ref, src: "V", id: ref, cats: [], raw: {}, origem: "TM Master", nome: d.jobName || d.component || "—", area: d.department || "", empresa: "", plano: d.planoAcao || "", impacto: "—", status: "A Executar", material: false, po: d.po || "", decs: [], decisao: "", duracaoH: "", analise: "", pc: "", ordem: 0, ini: "", fim: "", conf: false, linked: null, execs: [],
-        info: `${d.jobType || ""} ${d.jobNo || ""} · ${dd < 0 ? `vencido há ${Math.abs(dd)} d` : `vence em ${dd} d`}${d.pri === "High" ? " · prioridade alta" : ""}`.trim(), jobTipo: d.jobType || "", jobNo: d.jobNo || "", sortDias: dd });
-    });
     const F = tmFailures || FR_EMPTY;
     frGaps(F, hoje).filter((g) => g.noJob).forEach((g) => {
       const ref = "F:" + g.r.no; if (mats.has(ref)) return;
@@ -5800,9 +5793,9 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   }, [tmDue, tmFailures, planningItems, hoje]);
   const rows = useMemo(() => [
     ...virtuais,
-    ...planningItems.map((p) => ({ key: "M:" + p.id, src: "M", id: p.id, cats: catsDe(p.categoria, false), raw: p, origem: p.origem === "DUE" ? "TM Master" : (p.origem || "Bordo"), nome: p.nome, area: p.departamento || "", empresa: p.empresa || "", plano: p.planoAcao || "", impacto: p.impacto || "Baixo", status: p.status || "A Executar", material: !!p.precisaMaterial, po: p.poMaterial || "", decs: normDecs(p.decisao), decisao: normDecs(p.decisao)[0] || "", duracaoH: p.duracaoH || "", analise: p.analise || "", pc: p.cronoPC || "", ordem: p.cronoOrdem || 0, ini: p.cronoIni || "", fim: p.cronoFim || "", conf: !!p.cronoConf, linked: p.linkedServiceId, execs: execsDe(p) })),
+    ...planningItems.filter((p) => { const doDue = p.origem === "DUE" || p.linkedFromTmDueId || String(p.refKey || "").startsWith("T:"); return !doDue || (tmDue || []).some((r) => r.linkedPlanId === p.id) || (p.execucoes || []).length > 0; }).map((p) => ({ key: "M:" + p.id, src: "M", id: p.id, cats: catsDe(p.categoria, false), raw: p, origem: p.origem === "DUE" ? "TM Master" : (p.origem || "Bordo"), nome: p.nome, area: p.departamento || "", empresa: p.empresa || "", plano: p.planoAcao || "", impacto: p.impacto || "Baixo", status: p.status || "A Executar", material: !!p.precisaMaterial, po: p.poMaterial || "", decs: normDecs(p.decisao), decisao: normDecs(p.decisao)[0] || "", duracaoH: p.duracaoH || "", analise: p.analise || "", pc: p.cronoPC || "", ordem: p.cronoOrdem || 0, ini: p.cronoIni || "", fim: p.cronoFim || "", conf: !!p.cronoConf, linked: p.linkedServiceId, execs: execsDe(p) })),
     ...docagemItems.map((d) => ({ key: "D:" + d.id, src: "D", id: d.id, cats: catsDe(d.categoria, true), raw: d, origem: "DNV", nome: d.nome, area: d.localizacao || "", empresa: d.empresa || "", plano: d.planoAcao || "", impacto: d.impacto || "—", status: d.status || "A Executar", material: !!d.necessitaMaterial, po: d.poRelacionada || "", decs: normDecs(d.decisao), decisao: normDecs(d.decisao)[0] || "", duracaoH: d.duracaoH || "", analise: d.analise || "", pc: d.cronoPC || "", ordem: d.cronoOrdem || 0, ini: d.cronoIni || "", fim: d.cronoFim || "", conf: !!d.cronoConf, linked: d.linkedServiceId, execs: execsDe(d) })),
-  ], [planningItems, docagemItems, virtuais]);
+  ], [planningItems, docagemItems, virtuais, tmDue]);
   const MAPA_M = { area: "departamento", plano: "planoAcao", material: "precisaMaterial", po: "poMaterial", ini: "cronoIni", fim: "cronoFim", pc: "cronoPC", ordem: "cronoOrdem", conf: "cronoConf", decisao: "decisao", duracaoH: "duracaoH", analise: "analise", origem: "origem" };
   const MAPA_D = { area: "localizacao", plano: "planoAcao", material: "necessitaMaterial", po: "poRelacionada", ini: "cronoIni", fim: "cronoFim", pc: "cronoPC", ordem: "cronoOrdem", conf: "cronoConf", decisao: "decisao", duracaoH: "duracaoH", analise: "analise" };
   const set = (r, patch) => {
@@ -6556,13 +6549,13 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       </div>
     </div>
   );
-  const FUN = [["analisar", "① Para analisar", "sem decisão"], ["programar", "② Para programar", "decidido, sem Port Call"], ["programados", "③ Programados", "com Port Call"], ["docagem", "🚢 Docagem", "categoria Docagem"], ["concluidos", "✓ Concluídos", "e cancelados"], ["todos", "Todos em aberto", "visão geral"]];
+  const FUN = [["analisar", "Para analisar", "sem decisão"], ["programar", "Para programar", "decidido, sem Port Call"], ["programados", "Programados", "com Port Call"], ["docagem", "Docagem", "categoria Docagem"], ["concluidos", "Concluídos", "e cancelados"], ["todos", "Todos em aberto", "visão geral"]];
   const funilBar = !soDoc && (
     <div style={{ display: "flex", marginBottom: 12, flexWrap: "wrap" }}>
       {FUN.map(([k, t, sub], idx) => (
         <div key={k} onClick={() => setFunil(k)} style={{ flex: 1, minWidth: 150, cursor: "pointer", padding: "10px 14px", border: "1px solid var(--border)", marginLeft: idx ? -1 : 0, background: funil === k ? "var(--teal, #3b82f6)" : "var(--panel, #fff)", color: funil === k ? "#fff" : undefined, borderRadius: idx === 0 ? "10px 0 0 10px" : idx === FUN.length - 1 ? "0 10px 10px 0" : 0 }}>
-          <div style={{ fontSize: 22, fontWeight: 800, lineHeight: 1.1 }}>{cnt[k]}</div>
-          <div style={{ fontSize: 12, fontWeight: 600 }}>{t}</div><div style={{ fontSize: 10.5, opacity: 0.8 }}>{sub}</div>
+          <div style={{ fontFamily: "var(--sans)", fontSize: 20, fontWeight: 600, lineHeight: 1.1 }}>{cnt[k]}</div>
+          <div style={{ fontFamily: "var(--sans)", fontSize: 12, fontWeight: 500, marginTop: 2 }}>{t}</div><div style={{ fontFamily: "var(--sans)", fontSize: 10.5, fontWeight: 400, opacity: 0.75 }}>{sub}</div>
         </div>
       ))}
     </div>
