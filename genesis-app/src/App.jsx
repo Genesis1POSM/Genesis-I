@@ -5832,8 +5832,8 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       return {
         "Manutenção": r.nome, "Origem": r.origem, "Categoria": (r.cats || []).join(", "), "Área / localização": r.area || "", "Empresa": r.empresa || "", "Plano de ação": r.plano || "",
         "Impacto": r.impacto === "—" ? "" : r.impacto, "Material?": r.material ? "Sim" : "Não",
-        "GNSI": w.matGnsi || "", "Criação GNSI": br(w.matGnsiData), "RC": w.matRc || "", "Criação RC": br(w.matRcData), "PO": r.po || "", "Criação PO": br(w.matPoData),
-        "Aprovadores (nome)": ap.map((a) => a.nome || "").join("; "), "Data aprovação": ap.map((a) => br(a.data)).join("; "), "Status": r.status || "", "ID (não alterar)": r.src === "V" ? "" : r.id,
+        "GEN": w.matGnsi || "", "Criação GEN": br(w.matGnsiData), "RC": w.matRc || "", "Criação RC": br(w.matRcData), "PO": r.po || "", "Criação PO": br(w.matPoData),
+        "Aprovadores (nome)": ap.map((a) => a.nome || "").join("; "), "Data aprovação": ap.map((a) => br(a.data)).join("; "), "Vínculo": w.vinculo || "", "Status": r.status || "", "ID (não alterar)": r.src === "V" ? "" : r.id,
       };
     });
     const dtf = (v) => (v ? String(v).replace("T", " ") : "");
@@ -5891,7 +5891,8 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   /* ================= ETAPA 1 ================= */
   const darBaixa = (r) => {
     const chave = bordoNorm(r.nome);
-    const alvos = rows.filter((x) => funilAberto(x) && bordoNorm(x.nome) === chave);
+    const gr = (r.raw || {}).vinculo;
+    const alvos = rows.filter((x) => funilAberto(x) && (bordoNorm(x.nome) === chave || (gr && (x.raw || {}).vinculo === gr)));
     const outros = alvos.filter((x) => x.key !== r.key);
     if (outros.length && !window.confirm(`Existe(m) ${outros.length} item(ns) com o mesmo nome (${[...new Set(outros.map((x) => x.origem))].join(", ")}). Dar baixa em todos (${alvos.length}) de uma vez?\n\nOK = dar baixa em todos · Cancelar = só neste`)) { set(r, { status: "Concluído", baixaEm: todayISO() }); return; }
     alvos.forEach((x) => set(x, { status: "Concluído", baixaEm: todayISO() }));
@@ -5902,7 +5903,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       <div className="g-table-wrap" style={{ maxHeight: 620, overflow: "auto" }}>
         <table className="g-table tbl-modern g-editavel tbl-mapa">
           <style>{".tbl-mapa th,.tbl-mapa td{white-space:normal !important;vertical-align:top} .tbl-mapa th{line-height:1.2} .tbl-mapa select,.tbl-mapa input,.tbl-mapa textarea{min-width:0}"}</style>
-          <thead><tr><th style={{ minWidth: 200 }}>Manutenção</th><th style={{ minWidth: 110 }}>Origem</th><th style={{ minWidth: 150 }}>Categoria</th><th style={{ minWidth: 120 }}>Área / localização</th><th style={{ minWidth: 110 }}>Empresa</th><th style={{ minWidth: 200 }}>Plano de ação</th><th style={{ minWidth: 95 }}>Impacto</th><th style={{ minWidth: 80 }}>Material?</th><th style={{ minWidth: 90 }}>GNSI</th><th style={{ minWidth: 125 }}>Criação GNSI</th><th style={{ minWidth: 90 }}>RC</th><th style={{ minWidth: 125 }}>Criação RC</th><th style={{ minWidth: 90 }}>PO</th><th style={{ minWidth: 125 }}>Criação PO</th><th style={{ minWidth: 300 }}>Aprovadores e data de aprovação</th><th style={{ minWidth: 135 }}>Status</th><th></th></tr></thead>
+          <thead><tr><th style={{ minWidth: 200 }}>Manutenção</th><th style={{ minWidth: 110 }}>Origem</th><th style={{ minWidth: 150 }}>Categoria</th><th style={{ minWidth: 120 }}>Área / localização</th><th style={{ minWidth: 110 }}>Empresa</th><th style={{ minWidth: 200 }}>Plano de ação</th><th style={{ minWidth: 95 }}>Impacto</th><th style={{ minWidth: 80 }}>Material?</th><th style={{ minWidth: 90 }}>GEN</th><th style={{ minWidth: 125 }}>Criação GEN</th><th style={{ minWidth: 90 }}>RC</th><th style={{ minWidth: 125 }}>Criação RC</th><th style={{ minWidth: 90 }}>PO</th><th style={{ minWidth: 125 }}>Criação PO</th><th style={{ minWidth: 300 }}>Aprovadores e data de aprovação</th><th style={{ minWidth: 135 }}>Status</th><th></th></tr></thead>
           <tbody>
             {lst.length === 0 && <tr><td colSpan={17} className="g-muted" style={{ textAlign: "center", padding: 18 }}>Nada mapeado com esse filtro.</td></tr>}
             {lst.map((r) => {
@@ -5958,10 +5959,10 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   const enter = (e) => { if (e.key === "Enter") adicionar(); };
   const porOrigem = FUNIL_ORIGENS.map((o) => ({ o, n: abertos.filter((r) => r.origem === o).length })).filter((x) => x.n);
 
-  const MAPA_COLS = ["Manutenção", "Origem", "Categoria", "Área / localização", "Empresa", "Plano de ação", "Impacto", "Material?", "GNSI", "Criação GNSI", "RC", "Criação RC", "PO", "Criação PO", "Aprovadores (nome)", "Data aprovação", "Status"];
+  const MAPA_COLS = ["Manutenção", "Origem", "Categoria", "Área / localização", "Empresa", "Plano de ação", "Impacto", "Material?", "GEN", "Criação GEN", "RC", "Criação RC", "PO", "Criação PO", "Aprovadores (nome)", "Data aprovação", "Vínculo", "Status"];
   const baixarModeloMapa = () => {
     const wb = XLSX.utils.book_new();
-    const ex = { "Manutenção": "Troca do selo da bomba 2", "Origem": "Bordo", "Categoria": "Corretiva", "Área / localização": "Praça de máquinas", "Empresa": "Empresa X", "Plano de ação": "Substituir selo mecânico", "Impacto": "Médio", "Material?": "Sim", "GNSI": "12345", "Criação GNSI": "01/12/2026", "RC": "67890", "Criação RC": "02/12/2026", "PO": "", "Criação PO": "", "Aprovadores (nome)": "Fulano; Beltrano", "Data aprovação": "03/12/2026; 05/12/2026", "Status": "A Executar" };
+    const ex = { "Manutenção": "Troca do selo da bomba 2", "Origem": "Bordo", "Categoria": "Corretiva", "Área / localização": "Praça de máquinas", "Empresa": "Empresa X", "Plano de ação": "Substituir selo mecânico", "Impacto": "Médio", "Material?": "Sim", "GEN": "12345", "Criação GEN": "01/12/2026", "RC": "67890", "Criação RC": "02/12/2026", "PO": "", "Criação PO": "", "Aprovadores (nome)": "Fulano; Beltrano", "Data aprovação": "03/12/2026; 05/12/2026", "Status": "A Executar" };
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([ex], { header: MAPA_COLS }), "Mapeamento");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
       ["Coluna", "Valores aceitos"],
@@ -5970,11 +5971,12 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       ["Categoria", FUNIL_CATEGORIAS.join(" / ") + " (pode colocar mais de uma, separadas por vírgula)."],
       ["Área / localização", "Texto livre"], ["Empresa", "Texto livre"], ["Plano de ação", "Texto livre"],
       ["Impacto", IMPACT_LEVELS.join(" / ")],
-      ["Material?", "Sim / Não (se preencher GNSI, RC ou PO e deixar vazio, entende como Sim)"],
-      ["GNSI / RC / PO", "Número ou texto livre"],
-      ["Criação GNSI / Criação RC / Criação PO / Data aprovação", "Data (dd/mm/aaaa ou aaaa-mm-dd)"],
+      ["Material?", "Sim / Não (se preencher GEN, RC ou PO e deixar vazio, entende como Sim)"],
+      ["GEN / RC / PO", "Número ou texto livre"],
+      ["Criação GEN / Criação RC / Criação PO / Data aprovação", "Data (dd/mm/aaaa ou aaaa-mm-dd)"],
       ["Aprovadores (nome)", "Nome(s) de quem aprova — mais de um separados por ponto e vírgula (;)"],
       ["Data aprovação", "Uma data por aprovador, na mesma ordem e separadas por ponto e vírgula (;). Ex.: 03/12/2026; 05/12/2026"],
+      ["Vínculo", "Código do grupo: itens com o mesmo código são o MESMO trabalho (ex.: job do TM Master = item DNV = Main Deck). Deixe como está para manter."],
       ["Status", PLAN_STATUS.join(" / ")],
     ]), "Instruções");
     XLSX.writeFile(wb, "Modelo-Importacao-Mapeamento.xlsx");
@@ -6006,7 +6008,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           const decisao = g(row, "Decisão", "Decisao").split(/[,;/]/).map((x) => achar(FUNIL_DECISOES, x.trim(), "")).filter(Boolean);
           const dur = Number(String(g(row, "Duração (h)")).replace(",", "."));
           const aprovs = (() => { const ns = g(row, "Aprovadores (nome)", "Aprovadores").split(/[;\n]/).map((x) => x.trim()); const ds = g(row, "Data aprovação").split(/[;\n]/).map((x) => dtIso(x.trim())); const n = Math.max(ns.filter(Boolean).length ? ns.length : 0, ds.filter(Boolean).length ? ds.length : 0); return Array.from({ length: n }, (_, k) => ({ nome: ns[k] || "", data: ds[k] || "" })); })();
-          const mx = { matGnsi: g(row, "GNSI"), matGnsiData: dtIso(g(row, "Criação GNSI")), matRc: g(row, "RC"), matRcData: dtIso(g(row, "Criação RC")), matPoData: dtIso(g(row, "Criação PO")), matAprovs: aprovs };
+          const mx = { matGnsi: g(row, "GEN", "GNSI"), matGnsiData: dtIso(g(row, "Criação GEN", "Criação GNSI")), matRc: g(row, "RC"), matRcData: dtIso(g(row, "Criação RC")), matPoData: dtIso(g(row, "Criação PO")), matAprovs: aprovs, vinculo: g(row, "Vínculo", "Vinculo") };
           const poV = g(row, "PO"); const matTxt = nn(g(row, "Material?", "Precisa de material"));
           const temMatDados = !!(mx.matGnsi || mx.matRc || poV);
           const mat = matTxt ? ["sim", "s", "yes"].includes(matTxt) : temMatDados;
@@ -6026,13 +6028,14 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
             if (tem(row, "Impacto") && g(row, "Impacto")) G.impacto = achar(IMPACT_LEVELS, g(row, "Impacto"), ex.x.impacto);
             if (g(row, "Status")) G.status = status;
             if (matTxt || temMatDados) G.mat = mat;
-            if (tem(row, "GNSI")) G.matGnsi = mx.matGnsi;
-            if (tem(row, "Criação GNSI")) G.matGnsiData = mx.matGnsiData;
+            if (tem(row, "GEN", "GNSI")) G.matGnsi = mx.matGnsi;
+            if (tem(row, "Criação GEN", "Criação GNSI")) G.matGnsiData = mx.matGnsiData;
             if (tem(row, "RC")) G.matRc = mx.matRc;
             if (tem(row, "Criação RC")) G.matRcData = mx.matRcData;
             if (tem(row, "PO")) G.po = poV;
             if (tem(row, "Criação PO")) G.matPoData = mx.matPoData;
             if (tem(row, "Aprovadores (nome)", "Aprovadores", "Data aprovação")) G.matAprovs = aprovs;
+            if (tem(row, "Vínculo", "Vinculo")) G.vinculo = mx.vinculo;
             upd.set(key, { k: ex.k, x: ex.x, G });
             return;
           }
@@ -6045,7 +6048,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
         /* aplica as alterações nos itens existentes (e muda de lista se a origem passar a/deixar de ser DNV) */
         const aplicar = ({ k, x, G }) => {
           const destino = G.origem ? (G.origem === "DNV" ? "D" : "M") : k;
-          const comum = { ...(G.nome !== undefined ? { nome: G.nome } : {}), ...(G.categoria !== undefined ? { categoria: G.categoria } : {}), ...(G.empresa !== undefined ? { empresa: G.empresa } : {}), ...(G.plano !== undefined ? { planoAcao: G.plano } : {}), ...(G.status ? { status: G.status } : {}), ...(G.matGnsi !== undefined ? { matGnsi: G.matGnsi } : {}), ...(G.matGnsiData !== undefined ? { matGnsiData: G.matGnsiData } : {}), ...(G.matRc !== undefined ? { matRc: G.matRc } : {}), ...(G.matRcData !== undefined ? { matRcData: G.matRcData } : {}), ...(G.matPoData !== undefined ? { matPoData: G.matPoData } : {}), ...(G.matAprovs !== undefined ? { matAprovs: G.matAprovs } : {}) };
+          const comum = { ...(G.nome !== undefined ? { nome: G.nome } : {}), ...(G.categoria !== undefined ? { categoria: G.categoria } : {}), ...(G.empresa !== undefined ? { empresa: G.empresa } : {}), ...(G.plano !== undefined ? { planoAcao: G.plano } : {}), ...(G.status ? { status: G.status } : {}), ...(G.matGnsi !== undefined ? { matGnsi: G.matGnsi } : {}), ...(G.matGnsiData !== undefined ? { matGnsiData: G.matGnsiData } : {}), ...(G.matRc !== undefined ? { matRc: G.matRc } : {}), ...(G.matRcData !== undefined ? { matRcData: G.matRcData } : {}), ...(G.matPoData !== undefined ? { matPoData: G.matPoData } : {}), ...(G.matAprovs !== undefined ? { matAprovs: G.matAprovs } : {}), ...(G.vinculo !== undefined ? { vinculo: G.vinculo } : {}) };
           if (destino === "D") return { ...x, ...comum, ...(G.area !== undefined ? { localizacao: G.area } : k === "M" ? { localizacao: x.departamento || "" } : {}), ...(G.mat !== undefined ? { necessitaMaterial: G.mat } : k === "M" ? { necessitaMaterial: !!x.precisaMaterial } : {}), ...(G.po !== undefined ? { poRelacionada: G.po } : k === "M" ? { poRelacionada: x.poMaterial || "" } : {}) };
           return { ...x, ...comum, ...(G.origem ? { origem: G.origem } : k === "D" ? { origem: "Bordo" } : {}), ...(G.area !== undefined ? { departamento: G.area } : k === "D" ? { departamento: x.localizacao || "" } : {}), ...(G.mat !== undefined ? { precisaMaterial: G.mat } : k === "D" ? { precisaMaterial: !!x.necessitaMaterial } : {}), ...(G.po !== undefined ? { poMaterial: G.po } : k === "D" ? { poMaterial: x.poRelacionada || "" } : {}), ...(G.matRc !== undefined ? { rc: G.matRc } : {}), ...(G.impacto ? { impacto: G.impacto } : {}) };
         };
@@ -6138,7 +6141,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   const etapa2 = (
     <>
       <div className="g-alert" style={{ background: "rgba(37,104,160,0.08)", borderColor: "rgba(37,104,160,0.35)", color: "var(--accent)" }}><div>
-        Para cada item mapeado, decida <strong>onde</strong> será feito (pode marcar <strong>mais de uma</strong> decisão): <strong>Porto, Em Operação, Parada Técnica, Docagem</strong> ou <strong>Aguardando Material</strong>. No Cronograma você monta um cronograma para cada decisão (ou várias juntas). Informe a duração estimada. (Material, GNSI, RC e PO são preenchidos no Mapeamento total.)
+        Para cada item mapeado, decida <strong>onde</strong> será feito (pode marcar <strong>mais de uma</strong> decisão): <strong>Porto, Em Operação, Parada Técnica, Docagem</strong> ou <strong>Aguardando Material</strong>. No Cronograma você monta um cronograma para cada decisão (ou várias juntas). Informe a duração estimada. (Material, GEN, RC e PO são preenchidos no Mapeamento total.)
       </div></div>
       <div className="g-kpi-row" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))" }}>
         {bigKpi("Sem decisão", nSem, nSem ? "var(--warn)" : "var(--ok)", AlertTriangle)}
@@ -6437,6 +6440,20 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       setSel("M:" + r.id);
     } else set(r, { origem: nova });
   };
+  /* vínculo: itens com o mesmo "vinculo" são o MESMO trabalho (ex.: job do TM Master = item DNV = Main Deck) */
+  const membrosDe = (r) => { const v = (r.raw || {}).vinculo; return v ? rows.filter((x) => (x.raw || {}).vinculo === v) : [r]; };
+  const vincular = (lista) => {
+    const vs = [...new Set(lista.map((r) => (r.raw || {}).vinculo).filter(Boolean))];
+    const gid = vs[0] || uid("LK");
+    const todos = [...lista, ...rows.filter((x) => vs.includes((x.raw || {}).vinculo))];
+    const vistos = new Set(); todos.forEach((r) => { if (vistos.has(r.key)) return; vistos.add(r.key); set(r, { vinculo: gid }); });
+  };
+  const desvincular = (r) => {
+    const resto = membrosDe(r).filter((x) => x.key !== r.key);
+    set(r, { vinculo: "" });
+    if (resto.length === 1) set(resto[0], { vinculo: "" });
+  };
+  const setStatusG = (r, st) => membrosDe(r).forEach((x) => set(x, st === "Concluído" ? { status: st, baixaEm: todayISO() } : { status: st }));
   const etapaDe = (r) => (r.status === "Concluído" ? "Concluído" : r.status === "Cancelado" ? "Cancelado" : r.execs.length ? "Programado" : r.decs.length ? "Para programar" : "Para analisar");
   const ETAPA_COR = { "Para analisar": ["#fee9c9", "#9a6200"], "Para programar": ["#e4dcfa", "#5b21b6"], "Programado": ["#d6f1e0", "#166534"], "Concluído": ["#e2e8f0", "#475569"], "Cancelado": ["#f1f5f9", "#94a3b8"] };
   const ORIG_COR = { "Bordo": "#2563eb", "TM Master": "#0d9488", "Inspeção": "#0891b2", "Failure Report": "#d97706", "DNV": "#7c3aed", "Main Deck": "#475569" };
@@ -6479,6 +6496,12 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           {fld("Categoria", <ChipsLista valores={r.cats} opcoes={FUNIL_CATEGORIAS} vazio onChange={(v) => set(r, { categoria: v })} />)}
           <div style={{ display: "flex", gap: 8 }}>{fld("Área / localização", <TextoAuto style={inp} value={r.area} onChange={(v) => set(r, { area: v })} />, { flex: 1 })}{fld("Empresa", <TextoAuto style={inp} value={r.empresa} onChange={(v) => set(r, { empresa: v })} />, { flex: 1 })}</div>
           {fld("Plano de ação", <TextoAuto style={{ ...inp, borderColor: String(r.plano).trim() ? undefined : "var(--warn)" }} value={r.plano} onChange={(v) => set(r, { plano: v })} placeholder="o que será feito" />)}
+          <div style={{ borderTop: "1px solid var(--border)", margin: "10px 0 8px", paddingTop: 8, fontWeight: 700, fontSize: 12 }}>🔗 Vínculos <span className="g-muted" style={{ fontWeight: 400 }}>— mesmo trabalho em outra origem (TM Master, DNV, Main Deck…)</span></div>
+          {membrosDe(r).filter((x) => x.key !== r.key).map((x) => <div key={x.key} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "#eef4ff", border: "1px solid var(--border)", borderRadius: 6, padding: "4px 8px", marginBottom: 4, fontSize: 12 }}><span style={{ cursor: "pointer" }} onClick={() => setSel(x.key)}><b>{x.nome}</b> · {x.origem} · {etapaDe(x)}</span><span className="g-btn ghost danger" title="Tirar este vínculo" onClick={() => desvincular(x)}>×</span></div>)}
+          <select style={inp} value="" onChange={(e) => { const o = rows.find((x) => x.key === e.target.value); if (o) vincular([r, o]); }}>
+            <option value="">+ vincular a outro item…</option>
+            {rows.filter((x) => x.key !== r.key && (!(r.raw || {}).vinculo || (x.raw || {}).vinculo !== (r.raw || {}).vinculo)).sort((a, b) => String(a.nome).localeCompare(String(b.nome), "pt")).map((x) => <option key={x.key} value={x.key}>{x.nome} · {x.origem}</option>)}
+          </select>
           <div style={{ borderTop: "1px solid var(--border)", margin: "10px 0 8px", paddingTop: 8, fontWeight: 700, fontSize: 12 }}>Análise</div>
           {fld("Decisão (onde será feito)", <ChipsLista valores={r.decs} opcoes={FUNIL_DECISOES} cores={FUNIL_DEC_COR} vazio placeholder="— escolher decisão —" onChange={(v) => set(r, { decisao: v })} />)}
           <div style={{ display: "flex", gap: 8 }}>{fld("Duração estimada", (
@@ -6495,7 +6518,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           <div style={{ borderTop: "1px solid var(--border)", margin: "10px 0 8px", paddingTop: 8, fontWeight: 700, fontSize: 12 }}>Material</div>
           {fld("Precisa de material?", <select style={{ ...inp, fontWeight: 700, color: r.material ? "var(--warn)" : undefined }} value={r.material ? "Sim" : "Não"} onChange={(e) => set(r, { material: e.target.value === "Sim" })}><option>Não</option><option>Sim</option></select>, { width: 150 })}
           {r.material && <>
-            <div style={{ display: "flex", gap: 8 }}>{campM("GNSI", w.matGnsi, "matGnsi")}{campM("Criação GNSI", w.matGnsiData, "matGnsiData", "date")}</div>
+            <div style={{ display: "flex", gap: 8 }}>{campM("GEN", w.matGnsi, "matGnsi")}{campM("Criação GEN", w.matGnsiData, "matGnsiData", "date")}</div>
             <div style={{ display: "flex", gap: 8 }}>{campM("RC", w.matRc, "matRc")}{campM("Criação RC", w.matRcData, "matRcData", "date")}</div>
             <div style={{ display: "flex", gap: 8 }}>{campM("PO", r.po, "po")}{campM("Criação PO", w.matPoData, "matPoData", "date")}</div>
             {fld("Aprovadores e data de aprovação", <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -6504,7 +6527,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           </>}
         </div>
         <div style={{ padding: "10px 16px", borderTop: "1px solid var(--border)", display: "flex", gap: 8, alignItems: "center" }}>
-          <select style={{ ...inp, width: 150 }} value={r.status} onChange={(e) => set(r, { status: e.target.value })}>{PLAN_STATUS.map((o) => <option key={o}>{o}</option>)}</select>
+          <select style={{ ...inp, width: 150 }} value={r.status} onChange={(e) => setStatusG(r, e.target.value)}>{PLAN_STATUS.map((o) => <option key={o}>{o}</option>)}</select>
           {funilAberto(r) && <button className="g-btn g-keep" onClick={() => darBaixa(r)} title="Concluir — vale para todas as categorias e itens com o mesmo nome">✓ Dar baixa</button>}
           <span style={{ marginLeft: "auto" }}><button className="g-btn g-keep danger" onClick={() => { apagar(r); setSel(null); }}><Trash2 size={13} /> Excluir</button></span>
         </div>
@@ -6517,6 +6540,23 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   const alternar = (k) => setMarc((p) => { const n = new Set(p); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const emLote = (fn) => { selecionados.forEach(fn); };
   const [loteTxt, setLoteTxt] = useState({ area: "", empresa: "", pc: "" });
+  const [lm, setLm] = useState({ gen: "", genD: "", rc: "", rcD: "", po: "", poD: "", ap: "", apD: "" });
+  const [lmAberto, setLmAberto] = useState(false);
+  const aplicarMaterialLote = (modoAp) => {
+    emLote((r) => {
+      const w = r.raw || {}; const pt = { material: true };
+      if (lm.gen) pt.matGnsi = lm.gen; if (lm.genD) pt.matGnsiData = lm.genD;
+      if (lm.rc) pt.matRc = lm.rc; if (lm.rcD) pt.matRcData = lm.rcD;
+      if (lm.po) pt.po = lm.po; if (lm.poD) pt.matPoData = lm.poD;
+      if (lm.ap || lm.apD) {
+        const atual = aprovsDe(w);
+        pt.matAprovs = modoAp === "substituir" ? [{ nome: lm.ap, data: lm.apD }] : atual.some((a) => lm.ap && a.nome === lm.ap) ? atual.map((a) => (a.nome === lm.ap ? { ...a, data: lm.apD || a.data } : a)) : [...atual, { nome: lm.ap, data: lm.apD }];
+      }
+      set(r, pt);
+    });
+    setLm({ gen: "", genD: "", rc: "", rcD: "", po: "", poD: "", ap: "", apD: "" });
+  };
+  const lmVazio = !Object.values(lm).some(Boolean);
   const barraLote = selecionados.length > 0 && (
     <div className="g-panel" style={{ borderLeft: "4px solid var(--teal, #3b82f6)", display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", padding: "10px 14px" }}>
       <b style={{ fontSize: 13 }}>{selecionados.length} selecionado(s)</b>
@@ -6525,10 +6565,19 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       <select style={inp} value="" onChange={(e) => { if (e.target.value) emLote((r) => set(r, { categoria: r.cats.includes(e.target.value) ? r.cats : [...r.cats, e.target.value] })); }}><option value="">+ Categoria…</option>{FUNIL_CATEGORIAS.map((o) => <option key={o}>{o}</option>)}</select>
       <select style={inp} value="" onChange={(e) => { if (e.target.value) emLote((r) => set(r, { decisao: r.decs.includes(e.target.value) ? r.decs : [...r.decs, e.target.value] })); }}><option value="">+ Decisão…</option>{FUNIL_DECISOES.map((o) => <option key={o}>{o}</option>)}</select>
       <select style={inp} value="" onChange={(e) => { if (e.target.value) emLote((r) => set(r, { material: e.target.value === "Sim" })); }}><option value="">Material?…</option><option>Sim</option><option>Não</option></select>
-      <select style={inp} value="" onChange={(e) => { if (e.target.value) emLote((r) => set(r, { status: e.target.value })); }}><option value="">Status…</option>{PLAN_STATUS.map((o) => <option key={o}>{o}</option>)}</select>
+      <select style={inp} value="" onChange={(e) => { if (e.target.value) emLote((r) => setStatusG(r, e.target.value)); }}><option value="">Status…</option>{PLAN_STATUS.map((o) => <option key={o}>{o}</option>)}</select>
       <span style={{ display: "flex", gap: 4 }}><input style={{ ...inp, width: 130 }} placeholder="Área p/ todos" value={loteTxt.area} onChange={(e) => setLoteTxt((p) => ({ ...p, area: e.target.value }))} /><button className="g-btn g-keep" disabled={!loteTxt.area} onClick={() => { emLote((r) => set(r, { area: loteTxt.area })); setLoteTxt((p) => ({ ...p, area: "" })); }}>Aplicar</button></span>
       <span style={{ display: "flex", gap: 4 }}><input style={{ ...inp, width: 130 }} placeholder="Empresa p/ todos" value={loteTxt.empresa} onChange={(e) => setLoteTxt((p) => ({ ...p, empresa: e.target.value }))} /><button className="g-btn g-keep" disabled={!loteTxt.empresa} onClick={() => { emLote((r) => set(r, { empresa: loteTxt.empresa })); setLoteTxt((p) => ({ ...p, empresa: "" })); }}>Aplicar</button></span>
       <span style={{ display: "flex", gap: 4 }}><select style={inp} value={loteTxt.pc} onChange={(e) => setLoteTxt((p) => ({ ...p, pc: e.target.value }))}><option value="">Port Call…</option>{pcsTodos.map((d) => <option key={d} value={d}>{portCallLabel(d)}</option>)}</select><button className="g-btn g-keep" disabled={!loteTxt.pc} onClick={() => { emLote((r) => addExecTodos(r, loteTxt.pc)); setLoteTxt((p) => ({ ...p, pc: "" })); }}>Programar</button></span>
+      <button className="g-btn g-keep" onClick={() => setLmAberto((v) => !v)}>{lmAberto ? "▲" : "▼"} Material (GEN, RC, PO, aprovadores)</button>
+      {lmAberto && <div style={{ flexBasis: "100%", display: "flex", flexWrap: "wrap", gap: 8, alignItems: "flex-end", background: "rgba(59,130,246,.06)", border: "1px solid var(--border)", borderRadius: 8, padding: "8px 10px" }}>
+        {[["GEN", "gen", "genD"], ["RC", "rc", "rcD"], ["PO", "po", "poD"]].map(([t, k, kd]) => <span key={t} style={{ display: "flex", gap: 4, alignItems: "flex-end" }}><span className="g-field" style={{ margin: 0 }}><label style={{ fontSize: 10.5 }}>{t}</label><input style={{ ...inp, width: 120 }} value={lm[k]} onChange={(e) => setLm((p) => ({ ...p, [k]: e.target.value }))} /></span><span className="g-field" style={{ margin: 0 }}><label style={{ fontSize: 10.5 }}>Criação {t}</label><input type="date" style={{ ...inp, width: 130 }} value={lm[kd]} onChange={(e) => setLm((p) => ({ ...p, [kd]: e.target.value }))} /></span></span>)}
+        <span style={{ display: "flex", gap: 4, alignItems: "flex-end" }}><span className="g-field" style={{ margin: 0 }}><label style={{ fontSize: 10.5 }}>Aprovador</label><input style={{ ...inp, width: 170 }} value={lm.ap} onChange={(e) => setLm((p) => ({ ...p, ap: e.target.value }))} /></span><span className="g-field" style={{ margin: 0 }}><label style={{ fontSize: 10.5 }}>Data aprovação</label><input type="date" style={{ ...inp, width: 130 }} value={lm.apD} onChange={(e) => setLm((p) => ({ ...p, apD: e.target.value }))} /></span></span>
+        <button className="g-btn primary g-keep" disabled={lmVazio} onClick={() => aplicarMaterialLote("adicionar")} title="Só os campos preenchidos são aplicados; o aprovador é acrescentado à lista (ou tem a data atualizada se o nome já existir). Marca Material = Sim.">Aplicar nos {selecionados.length} selecionados</button>
+        <button className="g-btn g-keep" disabled={!lm.ap && !lm.apD} onClick={() => aplicarMaterialLote("substituir")} title="Troca a lista de aprovadores pelo aprovador informado">Aplicar substituindo aprovadores</button>
+      </div>}
+      <button className="g-btn g-keep" disabled={selecionados.length < 2} title="Marca os itens selecionados como o MESMO trabalho (ex.: TM Master = DNV = Main Deck)" onClick={() => vincular(selecionados)}>🔗 Vincular</button>
+      {selecionados.some((r) => (r.raw || {}).vinculo) && <button className="g-btn g-keep" onClick={() => selecionados.forEach((r) => desvincular(r))}>Desvincular</button>}
       <button className="g-btn g-keep" onClick={() => { if (window.confirm(`Dar baixa em ${selecionados.length} item(ns)?`)) emLote((r) => set(r, { status: "Concluído", baixaEm: todayISO() })); }}>✓ Dar baixa</button>
       <button className="g-btn g-keep danger" onClick={() => {
         if (!window.confirm(`Excluir ${selecionados.length} item(ns)?`)) return;
@@ -6565,9 +6614,9 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
               return (
                 <tr key={r.key} className="g-row tbl-row" onClick={() => setSel(r.key)} style={{ cursor: "pointer", background: aberto ? "rgba(59,130,246,.10)" : undefined }}>
                   <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={marc.has(r.key)} onChange={() => alternar(r.key)} /></td>
-                  <td style={{ whiteSpace: "normal" }}><b>{r.nome}</b>{r.info && <div className="g-muted" style={{ fontSize: 10.5 }}>{r.info}</div>}</td>
+                  <td style={{ whiteSpace: "normal" }}><b>{r.nome}</b>{(r.raw || {}).vinculo && <span title={`Vinculado a: ${membrosDe(r).filter((x) => x.key !== r.key).map((x) => `${x.nome} (${x.origem})`).join("; ")}`} style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 700, padding: "1px 7px", borderRadius: 10, background: "#e0ecff", color: "#1d4ed8" }}>🔗 {membrosDe(r).length}</span>}{r.info && <div className="g-muted" style={{ fontSize: 10.5 }}>{r.info}</div>}</td>
                   <td><span style={{ fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 10, background: bg, color: fg, whiteSpace: "nowrap" }}>{etapaDe(r)}</span></td>
-                  <td><span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: ORIG_COR[r.origem] || "#64748b", color: "#fff", whiteSpace: "nowrap" }}>{r.origem}</span></td>
+                  <td style={{ whiteSpace: "normal" }}>{[...new Set([r.origem, ...membrosDe(r).map((x) => x.origem)])].map((o) => <span key={o} style={{ display: "inline-block", margin: "1px 3px 1px 0", fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: ORIG_COR[o] || "#64748b", color: "#fff", whiteSpace: "nowrap" }}>{o}</span>)}</td>
                   <td>{r.impacto && r.impacto !== "—" ? <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: IMP_COR[r.impacto] || "#64748b", color: "#fff" }}>{r.impacto}</span> : <span className="g-muted">—</span>}</td>
                   <td style={{ whiteSpace: "normal" }}>{r.cats.length ? r.cats.join(", ") : <span style={{ color: "var(--warn)" }}>definir</span>}</td>
                   <td style={{ whiteSpace: "normal" }}>{r.area || <span className="g-muted">—</span>}</td>
