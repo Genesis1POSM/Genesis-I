@@ -6540,7 +6540,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   const alternar = (k) => setMarc((p) => { const n = new Set(p); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const emLote = (fn) => { selecionados.forEach(fn); };
   const [loteTxt, setLoteTxt] = useState({ area: "", empresa: "", pc: "" });
-  const [lm, setLm] = useState({ gen: "", genD: "", rc: "", rcD: "", po: "", poD: "", ap: "", apD: "" });
+  const [lm, setLm] = useState({ gen: "", genD: "", rc: "", rcD: "", po: "", poD: "", aps: [{ nome: "", data: "" }] });
   const [lmAberto, setLmAberto] = useState(false);
   const aplicarMaterialLote = (modoAp) => {
     emLote((r) => {
@@ -6548,15 +6548,18 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       if (lm.gen) pt.matGnsi = lm.gen; if (lm.genD) pt.matGnsiData = lm.genD;
       if (lm.rc) pt.matRc = lm.rc; if (lm.rcD) pt.matRcData = lm.rcD;
       if (lm.po) pt.po = lm.po; if (lm.poD) pt.matPoData = lm.poD;
-      if (lm.ap || lm.apD) {
-        const atual = aprovsDe(w);
-        pt.matAprovs = modoAp === "substituir" ? [{ nome: lm.ap, data: lm.apD }] : atual.some((a) => lm.ap && a.nome === lm.ap) ? atual.map((a) => (a.nome === lm.ap ? { ...a, data: lm.apD || a.data } : a)) : [...atual, { nome: lm.ap, data: lm.apD }];
+      const novos = lm.aps.filter((x) => x.nome || x.data);
+      if (novos.length) {
+        let lista = modoAp === "substituir" ? [] : [...aprovsDe(w)];
+        novos.forEach((n) => { const k = n.nome ? lista.findIndex((a) => a.nome === n.nome) : -1; if (k >= 0) lista[k] = { ...lista[k], data: n.data || lista[k].data }; else lista.push({ nome: n.nome, data: n.data }); });
+        pt.matAprovs = lista;
       }
       set(r, pt);
     });
-    setLm({ gen: "", genD: "", rc: "", rcD: "", po: "", poD: "", ap: "", apD: "" });
+    setLm({ gen: "", genD: "", rc: "", rcD: "", po: "", poD: "", aps: [{ nome: "", data: "" }] });
   };
-  const lmVazio = !Object.values(lm).some(Boolean);
+  const lmVazio = !["gen", "genD", "rc", "rcD", "po", "poD"].some((k) => lm[k]) && !lm.aps.some((x) => x.nome || x.data);
+  const apsVazio = !lm.aps.some((x) => x.nome || x.data);
   const barraLote = selecionados.length > 0 && (
     <div className="g-panel" style={{ borderLeft: "4px solid var(--teal, #3b82f6)", display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", padding: "10px 14px" }}>
       <b style={{ fontSize: 13 }}>{selecionados.length} selecionado(s)</b>
@@ -6572,9 +6575,12 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       <button className="g-btn g-keep" onClick={() => setLmAberto((v) => !v)}>{lmAberto ? "▲" : "▼"} Material (GEN, RC, PO, aprovadores)</button>
       {lmAberto && <div style={{ flexBasis: "100%", display: "flex", flexWrap: "wrap", gap: 8, alignItems: "flex-end", background: "rgba(59,130,246,.06)", border: "1px solid var(--border)", borderRadius: 8, padding: "8px 10px" }}>
         {[["GEN", "gen", "genD"], ["RC", "rc", "rcD"], ["PO", "po", "poD"]].map(([t, k, kd]) => <span key={t} style={{ display: "flex", gap: 4, alignItems: "flex-end" }}><span className="g-field" style={{ margin: 0 }}><label style={{ fontSize: 10.5 }}>{t}</label><input style={{ ...inp, width: 120 }} value={lm[k]} onChange={(e) => setLm((p) => ({ ...p, [k]: e.target.value }))} /></span><span className="g-field" style={{ margin: 0 }}><label style={{ fontSize: 10.5 }}>Criação {t}</label><input type="date" style={{ ...inp, width: 130 }} value={lm[kd]} onChange={(e) => setLm((p) => ({ ...p, [kd]: e.target.value }))} /></span></span>)}
-        <span style={{ display: "flex", gap: 4, alignItems: "flex-end" }}><span className="g-field" style={{ margin: 0 }}><label style={{ fontSize: 10.5 }}>Aprovador</label><input style={{ ...inp, width: 170 }} value={lm.ap} onChange={(e) => setLm((p) => ({ ...p, ap: e.target.value }))} /></span><span className="g-field" style={{ margin: 0 }}><label style={{ fontSize: 10.5 }}>Data aprovação</label><input type="date" style={{ ...inp, width: 130 }} value={lm.apD} onChange={(e) => setLm((p) => ({ ...p, apD: e.target.value }))} /></span></span>
-        <button className="g-btn primary g-keep" disabled={lmVazio} onClick={() => aplicarMaterialLote("adicionar")} title="Só os campos preenchidos são aplicados; o aprovador é acrescentado à lista (ou tem a data atualizada se o nome já existir). Marca Material = Sim.">Aplicar nos {selecionados.length} selecionados</button>
-        <button className="g-btn g-keep" disabled={!lm.ap && !lm.apD} onClick={() => aplicarMaterialLote("substituir")} title="Troca a lista de aprovadores pelo aprovador informado">Aplicar substituindo aprovadores</button>
+        <div style={{ flexBasis: "100%", display: "flex", flexDirection: "column", gap: 4 }}>
+          {lm.aps.map((x, k) => <span key={k} style={{ display: "flex", gap: 4, alignItems: "flex-end" }}><span className="g-field" style={{ margin: 0 }}>{k === 0 && <label style={{ fontSize: 10.5 }}>Aprovadores</label>}<input style={{ ...inp, width: 260 }} placeholder="nome do aprovador" value={x.nome} onChange={(e) => setLm((p) => ({ ...p, aps: p.aps.map((y, q) => (q === k ? { ...y, nome: e.target.value } : y)) }))} /></span><span className="g-field" style={{ margin: 0 }}>{k === 0 && <label style={{ fontSize: 10.5 }}>Data aprovação</label>}<input type="date" style={{ ...inp, width: 130 }} value={x.data} onChange={(e) => setLm((p) => ({ ...p, aps: p.aps.map((y, q) => (q === k ? { ...y, data: e.target.value } : y)) }))} /></span>{lm.aps.length > 1 && <span className="g-btn ghost danger" onClick={() => setLm((p) => ({ ...p, aps: p.aps.filter((_, q) => q !== k) }))}>×</span>}</span>)}
+          <span className="g-btn g-keep" style={{ fontSize: 11, padding: "2px 8px", width: "fit-content" }} onClick={() => setLm((p) => ({ ...p, aps: [...p.aps, { nome: "", data: "" }] }))}>+ aprovador</span>
+        </div>
+        <button className="g-btn primary g-keep" disabled={lmVazio} onClick={() => aplicarMaterialLote("adicionar")} title="Só os campos preenchidos são aplicados; os aprovadores são acrescentados à lista (ou têm a data atualizada se o nome já existir). Marca Material = Sim.">Aplicar nos {selecionados.length} selecionados</button>
+        <button className="g-btn g-keep" disabled={apsVazio} onClick={() => aplicarMaterialLote("substituir")} title="Troca a lista de aprovadores pelos informados">Aplicar substituindo aprovadores</button>
       </div>}
       <button className="g-btn g-keep" disabled={selecionados.length < 2} title="Marca os itens selecionados como o MESMO trabalho (ex.: TM Master = DNV = Main Deck)" onClick={() => vincular(selecionados)}>🔗 Vincular</button>
       {selecionados.some((r) => (r.raw || {}).vinculo) && <button className="g-btn g-keep" onClick={() => selecionados.forEach((r) => desvincular(r))}>Desvincular</button>}
