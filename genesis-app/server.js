@@ -36,6 +36,15 @@ if (DATABASE_URL) {
       throw e;
     }
   };
+  /* O banco pode estar reiniciando/acordando quando o servidor sobe: tenta de novo em vez de derrubar o deploy */
+  for (let tentativa = 1; ; tentativa++) {
+    try { await pool.query("SELECT 1"); break; }
+    catch (e) {
+      console.error(`[genesis] banco indisponível (tentativa ${tentativa}/24): ${e.code || e.message}`);
+      if (tentativa >= 24) throw e;
+      await new Promise((ok) => setTimeout(ok, 5000));
+    }
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS app_state (
       id INT PRIMARY KEY DEFAULT 1,
