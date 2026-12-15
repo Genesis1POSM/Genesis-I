@@ -1201,11 +1201,16 @@ function applySort(rows, sort, getters = {}) {
 /* ============================================================
    LOGIN SCREEN (client-side demo gate — no real backend/security)
    ============================================================ */
-const DEFAULT_USERS = [
-  { id: uid("USR"), name: "Lethicia", username: "lethicia", password: "GenesisI", admin: true },
-  { id: uid("USR"), name: "Davi", username: "davi", password: "GenesisI" },
-  { id: uid("USR"), name: "Mariana", username: "mariana", password: "GenesisI" },
-];
+/* Autenticação: usuários e senhas ficam SÓ no servidor. O navegador guarda apenas o token de sessão (some ao fechar a aba). */
+const tokenGet = () => { try { return sessionStorage.getItem("genesis_token") || ""; } catch (e) { return ""; } };
+const tokenSet = (t) => { try { if (t) sessionStorage.setItem("genesis_token", t); else sessionStorage.removeItem("genesis_token"); } catch (e) { /* ignora */ } };
+const apiFetch = (url, opts = {}) => {
+  const t = tokenGet();
+  return fetch(url, { ...opts, headers: { ...(opts.headers || {}), ...(t ? { Authorization: "Bearer " + t } : {}) } }).then((r) => {
+    if (r.status === 401 && !String(url).includes("/api/login") && !String(url).includes("/api/senha")) { tokenSet(""); window.dispatchEvent(new Event("genesis-401")); }
+    return r;
+  });
+};
 
 /* PERMISSÕES — admin (só a Lethicia) vê Configurações e gerencia usuários.
    role "viewer" = somente leitura; tabs = abas liberadas (sem o campo = todas). */
@@ -1243,16 +1248,22 @@ const allowedTabsOf = (u) => {
   return ok.length ? ok : all.slice(0, 1);
 };
 
-function LoginScreen({ users, onLogin }) {
+function LoginScreen({ onLogin }) {
   const [u, setU] = useState("");
   const [p, setP] = useState("");
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
-    const match = users.find((x) => x.username.toLowerCase() === u.trim().toLowerCase() && x.password === p);
-    if (match) { setError(""); onLogin(match); }
-    else setError("Usuário ou senha inválidos.");
+    setBusy(true); setError("");
+    try {
+      const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: u, password: p }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) setError(j.error || "Usuário ou senha inválidos.");
+      else { tokenSet(j.token); onLogin(j.user, j.mustChange === true); }
+    } catch (err) { setError("Sem conexão com o servidor."); }
+    setBusy(false);
   };
 
   return (
@@ -1271,7 +1282,41 @@ function LoginScreen({ users, onLogin }) {
           <input type="password" value={p} onChange={(e) => setP(e.target.value)} />
         </div>
         {error && <div className="g-login-error">{error}</div>}
-        <button type="submit" className="g-btn primary" style={{ width: "100%", justifyContent: "center" }}>Entrar</button>
+        <button type="submit" disabled={busy} className="g-btn primary" style={{ width: "100%", justifyContent: "center" }}>{busy ? "Entrando…" : "Entrar"}</button>
+      </form>
+    </div>
+  );
+}
+
+function TrocarSenhaModal({ obrigatorio, onClose, onNovoToken }) {
+  const [at, setAt] = useState(""); const [n1, setN1] = useState(""); const [n2, setN2] = useState("");
+  const [erro, setErro] = useState(""); const [busy, setBusy] = useState(false);
+  const enviar = async (e) => {
+    e.preventDefault(); setErro("");
+    if (n1.length < 8) return setErro("A nova senha precisa ter pelo menos 8 caracteres.");
+    if (n1 !== n2) return setErro("A confirmação não confere com a nova senha.");
+    setBusy(true);
+    try {
+      const r = await apiFetch("/api/senha", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ atual: at, nova: n1 }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) setErro(j.error || "Não foi possível trocar a senha.");
+      else { if (j.token) { tokenSet(j.token); onNovoToken && onNovoToken(j.token); } onClose(true); }
+    } catch (x) { setErro("Sem conexão com o servidor."); }
+    setBusy(false);
+  };
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.55)", zIndex: 500, display: "flex", alignItems: "center", justifyContent: "center" }}>
+      <form className="g-login-card" onSubmit={enviar} style={{ minWidth: 340 }}>
+        <div className="g-login-brand" style={{ textAlign: "center", fontSize: 15 }}>{obrigatorio ? "Defina uma nova senha" : "Alterar minha senha"}</div>
+        {obrigatorio && <div className="g-login-sub" style={{ textAlign: "center", marginBottom: 6 }}>Por segurança, troque a senha provisória antes de continuar.</div>}
+        <div className="g-login-field"><label><Lock size={12} />Senha atual</label><input type="password" value={at} onChange={(e) => setAt(e.target.value)} autoFocus /></div>
+        <div className="g-login-field"><label><Lock size={12} />Nova senha (mín. 8 caracteres)</label><input type="password" value={n1} onChange={(e) => setN1(e.target.value)} /></div>
+        <div className="g-login-field"><label><Lock size={12} />Repita a nova senha</label><input type="password" value={n2} onChange={(e) => setN2(e.target.value)} /></div>
+        {erro && <div className="g-login-error">{erro}</div>}
+        <div style={{ display: "flex", gap: 8 }}>
+          <button type="submit" disabled={busy} className="g-btn primary" style={{ flex: 1, justifyContent: "center" }}>{busy ? "Salvando…" : "Salvar senha"}</button>
+          {!obrigatorio && <button type="button" className="g-btn" onClick={() => onClose(false)}>Cancelar</button>}
+        </div>
       </form>
     </div>
   );
@@ -1648,8 +1693,13 @@ export default function Root() {
   const [saveEnabled, setSaveEnabled] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
 
-  const [users, setUsers] = useState(DEFAULT_USERS);
+  const [users, setUsers] = useState([]);
   const [currentUserRaw, setCurrentUser] = useState(null);
+  const [token, setToken] = useState(() => tokenGet());
+  const [mustChange, setMustChange] = useState(false);
+  const [trocandoSenha, setTrocandoSenha] = useState(false);
+  const sair = () => { tokenSet(""); setToken(""); setCurrentUser(null); setUsers([]); setLoaded(false); setSaveEnabled(false); setMustChange(false); };
+  React.useEffect(() => { const h = () => { setToken(""); setCurrentUser(null); setUsers([]); setLoaded(false); setSaveEnabled(false); }; window.addEventListener("genesis-401", h); return () => window.removeEventListener("genesis-401", h); }, []);
   /* usuários/permissões: salvos por um canal próprio, leve e imediato (não dependem do salvamento grande de todo o sistema) */
   const usersSalvos = useRef(null);
   const [usersSave, setUsersSave] = useState({ estado: "ok", msg: "" });
@@ -1691,10 +1741,14 @@ export default function Root() {
      tela de erro com "Tentar novamente" em vez de deixar o usuário mexer em cima de um estado
      vazio que seria salvo por cima do que já existe no servidor. */
   React.useEffect(() => {
+    if (!token) return undefined;
     let cancelled = false;
     setLoaded(false);
     setLoadError(null);
-    fetch("/api/state")
+    /* sessão guardada na aba: recupera o usuário; depois carrega usuários (sem senhas) e os dados */
+    apiFetch("/api/me").then((r) => { if (!r.ok) throw new Error("sessão"); return r.json(); })
+      .then((me) => { if (!cancelled) { setCurrentUser((cur) => cur || me.user); if (me.mustChange) setMustChange(true); } return apiFetch("/api/usuarios").then((r) => r.json()); })
+      .then((ul) => { if (!cancelled && ul && Array.isArray(ul.users)) { setUsers(ul.users); usersSalvos.current = JSON.stringify(ul.users); } return apiFetch("/api/state"); })
       .then((r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json();
@@ -1703,7 +1757,6 @@ export default function Root() {
         if (cancelled) return;
         const d = res && res.data;
         if (d) {
-          if (d.users) { setUsers(d.users); usersSalvos.current = JSON.stringify(d.users); }
           if (d.workPackages) setWorkPackages(d.workPackages);
           if (d.materials) setMaterials(d.materials);
           if (Array.isArray(d.matReqs)) setMatReqs(canonMat(d.matReqs));
@@ -1739,7 +1792,7 @@ export default function Root() {
         setLoaded(true);
       });
     return () => { cancelled = true; };
-  }, [loadAttempt]);
+  }, [loadAttempt, token]);
 
   /* salva no servidor (com um pequeno atraso) toda vez que qualquer coisa muda — adicionar, editar,
      excluir linhas em qualquer aba — assim fica salvo automaticamente para todo mundo que acessar,
@@ -1765,9 +1818,9 @@ export default function Root() {
       if (!mud.size) { if (seq === seqSaveRef.current) setSaveStatus("ok"); return; }
       setSaveStatus((x) => (x === "erro" ? x : "saving"));
       const parcial = {}; mud.forEach((k) => { if (full[k] !== undefined) parcial[k] = full[k]; });
-      fetch("/api/state", {
+      apiFetch("/api/state", {
         method: "PUT",
-        headers: { "Content-Type": "application/json", ...(currentUserRaw ? { "x-genesis-user": currentUserRaw.username || "", "x-genesis-pass": currentUser?.password || "", "x-genesis-oldpass": currentUserRaw.password || "" } : {}) },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ data: parcial }),
       }).then(async (r) => {
         if (!r.ok) { let det = ""; try { const j = await r.json(); det = j.detalhe || j.error || ""; } catch (_) {} throw new Error(r.status === 413 ? "dados grandes demais (413)" : `servidor respondeu ${r.status}${det ? ": " + det : ""}`); }
@@ -1798,23 +1851,22 @@ export default function Root() {
   const salvarUsuariosAgora = React.useCallback(async () => {
     if (!currentUserRaw) return;
     const json = JSON.stringify(users);
-    const hdr = { "Content-Type": "application/json", "x-genesis-user": currentUserRaw.username || "", "x-genesis-pass": currentUser?.password || "", "x-genesis-oldpass": currentUserRaw.password || "" };
+    const hdr = { "Content-Type": "application/json" };
     setUsersSave({ estado: "salvando", msg: "Salvando usuários…" });
     try {
-      let r = await fetch("/api/usuarios", { method: "PUT", headers: hdr, body: JSON.stringify({ users }) });
-      if (r.status === 404 || r.status === 405) {
-        /* servidor mais antigo, sem a rota de usuários: usa o salvamento geral */
-        r = await fetch("/api/state", { method: "PUT", headers: hdr, body: JSON.stringify({ data: { users } }) });
-      }
+      const r = await apiFetch("/api/usuarios", { method: "PUT", headers: hdr, body: JSON.stringify({ users }) });
       if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(`${j.error || "o servidor recusou"} (código ${r.status})`); }
       /* confirma lendo de volta do servidor — só diz "salvo" se realmente está lá */
-      const v = await fetch("/api/usuarios", { cache: "no-store" }).then((x) => x.json()).catch(() => null);
+      const v = await apiFetch("/api/usuarios", { cache: "no-store" }).then((x) => x.json()).catch(() => null);
       const lido = v && Array.isArray(v.users) ? v.users : null;
       if (!lido) throw new Error("o servidor não confirmou a gravação (server.js desatualizado no Render? troque também o server.js)");
-      if (lido.length !== users.length || JSON.stringify(lido.map((u) => [u.id, u.username, u.password, u.role, u.tabs, u.matDepts, u.bordoDepts, u.editTabs])) !== JSON.stringify(users.map((u) => [u.id, u.username, u.password, u.role, u.tabs, u.matDepts, u.bordoDepts, u.editTabs]))) {
+      if (lido.length !== users.length || JSON.stringify(lido.map((u) => [u.id, u.username, u.role, u.tabs, u.matDepts, u.bordoDepts, u.editTabs])) !== JSON.stringify(users.map((u) => [u.id, u.username, u.role, u.tabs, u.matDepts, u.bordoDepts, u.editTabs]))) {
         throw new Error(`o servidor tem ${lido.length} usuário(s), mas aqui há ${users.length}; a gravação não foi aceita`);
       }
-      usersSalvos.current = json;
+      /* senhas novas já foram gravadas (com hash) no servidor: apaga do navegador */
+      const limpos = users.map(({ newPassword, ...r }) => r);
+      usersSalvos.current = JSON.stringify(limpos);
+      if (users.some((u) => u.newPassword)) setUsers(limpos);
       setUsersSave({ estado: "ok", msg: `Confirmado no servidor: ${lido.length} usuário(s) — ${new Date().toLocaleTimeString("pt-BR")}` });
     } catch (e) { setUsersSave({ estado: "erro", msg: "NÃO salvou os usuários: " + (e.message || "falha de conexão") }); }
   }, [users, currentUser, currentUserRaw]);
@@ -1834,22 +1886,24 @@ export default function Root() {
   React.useEffect(() => {
     if (!loaded || !saveEnabled || !currentUserRaw) return;
     const t = setInterval(() => {
-      fetch("/api/materiais").then((r) => r.json()).then((j) => {
+      apiFetch("/api/materiais").then((r) => r.json()).then((j) => {
         if (!j || !Array.isArray(j.matReqs)) return;
         setMatReqs((cur) => { const novo = mesclarMatCliente(cur, [], j.matReqs, j.matDeleted, currentUser); return JSON.stringify(novo) === JSON.stringify(cur) ? cur : novo; });
       }).catch(() => {});
       /* permissões: quem não é administrador recebe aqui as mudanças de abas/departamentos feitas em Configurações */
-      if (!isAdminUser(currentUser)) fetch("/api/usuarios").then((r) => r.json()).then((j) => {
+      if (!isAdminUser(currentUser)) apiFetch("/api/usuarios").then((r) => r.json()).then((j) => {
         if (!j || !Array.isArray(j.users) || !j.users.length) return;
         setUsers((cur) => (JSON.stringify(cur) === JSON.stringify(j.users) ? cur : j.users));
       }).catch(() => {});
-      fetch("/api/bordo").then((r) => r.json()).then((j) => {
+      apiFetch("/api/bordo").then((r) => r.json()).then((j) => {
         if (!j || !Array.isArray(j.tmBordo)) return;
         setTmBordo((cur) => { const novo = mesclarBordoCliente(cur, [], j.tmBordo, j.bordoDeleted, currentUser); return JSON.stringify(novo) === JSON.stringify(cur) ? cur : novo; });
       }).catch(() => {});
     }, 20000);
     return () => clearInterval(t);
   }, [loaded, saveEnabled, currentUserRaw, currentUser]);
+
+  if (!token) return <LoginScreen onLogin={(u, mc) => { setCurrentUser(u); setMustChange(!!mc); setToken(tokenGet()); }} />;
 
   if (!loaded) {
     return (
@@ -1873,13 +1927,16 @@ export default function Root() {
     );
   }
 
-  if (!currentUser) return <LoginScreen users={users} onLogin={(u) => setCurrentUser(u)} />;
+  if (!currentUser) return <div className="genesis g-login-wrap"><Theme /><div style={{ color: "var(--text-dim)", fontFamily: "var(--mono)", fontSize: 13 }}>Carregando…</div></div>;
+  if (mustChange) return <TrocarSenhaModal obrigatorio onClose={() => setMustChange(false)} />;
 
   return (
+    <>
+    {trocandoSenha && <TrocarSenhaModal onClose={() => setTrocandoSenha(false)} onNovoToken={(t) => setToken(t)} />}
     <SaveCtx.Provider value={isAdminUser(currentUser) ? (saveStatus === "erro" ? "pend" : saveStatus) : "oculto"}>
     <Genesis
       currentUser={currentUser}
-      onLogout={() => setCurrentUser(null)}
+      onLogout={sair} onTrocarSenha={() => setTrocandoSenha(true)}
       readOnly={roMode} editTabs={roMode ? (currentUser?.editTabs || []) : null}
       users={users} setUsers={isAdminUser(currentUser) ? setUsers : noop} usersSave={usersSave} salvarUsuarios={salvarUsuariosAgora}
       workPackages={workPackages} setWorkPackages={podeK("workPackages") ? setWorkPackages : noop}
@@ -1906,13 +1963,14 @@ export default function Root() {
         </div>
       )}
     </SaveCtx.Provider>
+    </>
   );
 }
 
 /* ============================================================
    MAIN APP
    ============================================================ */
-function Genesis({ currentUser, onLogout, readOnly: readOnlyBase, editTabs, users, setUsers,
+function Genesis({ currentUser, onLogout, onTrocarSenha, readOnly: readOnlyBase, editTabs, users, setUsers,
   usersSave, salvarUsuarios, workPackages, setWorkPackages, materials, setMaterials, matReqs, setMatReqs, setMatDeleted, payments, setPayments,
   serviceInvoices, setServiceInvoices, portCallMeta, setPortCallMeta,
   opCategories, setOpCategories, exchangeRate, setExchangeRate,
@@ -3087,6 +3145,7 @@ function Genesis({ currentUser, onLogout, readOnly: readOnlyBase, editTabs, user
         </div>
         {allowedTabs.includes("tmmaster") && <AlertaVencimentos itens={alertaItens} dias={alertaDias} setDias={setAlertaDias} incluirVencidos={alertaVencidos} setIncluirVencidos={setAlertaVencidos} onAbrir={abrirTmMaster} />}
         {currentUser && <span style={{ fontSize: 12, whiteSpace: "nowrap", color: "var(--navbar-text)" }}>{currentUser.name}{readOnlyBase ? (Array.isArray(editTabs) && editTabs.length ? " (edição parcial)" : " (somente leitura)") : ""}</span>}
+        {onTrocarSenha && <div className="g-logout" onClick={onTrocarSenha} title="Alterar minha senha"><Lock size={14} />Senha</div>}
         {onLogout && <div className="g-logout" onClick={onLogout}><LogOut size={14} />Sair</div>}
       </div>
 
@@ -8680,7 +8739,7 @@ const BordoRegistroView = ({ tmBordo, setTmBordo, setBordoDeleted, tmDue, tmHist
   const baixarModelo = async () => {
     try {
       const qs = new URLSearchParams({ depts: (admin ? BORDO_DEPTS : deptsEditaveis).join("|"), nome: currentUser?.name || "" });
-      const r = await fetch("/api/bordo/modelo?" + qs.toString());
+      const r = await apiFetch("/api/bordo/modelo?" + qs.toString());
       if (!r.ok) throw new Error("indisponível");
       const blob = await r.blob(); const url = URL.createObjectURL(blob);
       const a = document.createElement("a"); a.href = url; a.download = "modelo-registro-de-bordo-OSM.xlsx"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
@@ -12047,7 +12106,18 @@ function SettingsView({ currentUser, users, setUsers, usersSave, salvarUsuarios 
     if (users.length <= 1) { window.alert("É preciso manter pelo menos um usuário cadastrado."); return; }
     setUsers((r) => r.filter((_, idx) => idx !== i));
   };
-  const addUser = () => setUsers((r) => [...r, { id: uid("USR"), name: "Novo usuário", username: `usuario${r.length + 1}`, password: "GenesisI", role: "viewer", tabs: ["dashboard"] }]);
+  const addUser = () => {
+    const senha = window.prompt("Senha inicial do novo usuário (mínimo 8 caracteres). Ele será obrigado a trocá-la no primeiro acesso:");
+    if (senha === null) return;
+    if (senha.length < 8) { window.alert("A senha precisa ter pelo menos 8 caracteres."); return; }
+    setUsers((r) => [...r, { id: uid("USR"), name: "Novo usuário", username: `usuario${r.length + 1}`, newPassword: senha, role: "viewer", tabs: ["dashboard"] }]);
+  };
+  const definirSenha = (i) => {
+    const senha = window.prompt(`Nova senha para "${users[i].name}" (mínimo 8 caracteres). A pessoa será obrigada a trocá-la no próximo acesso:`);
+    if (senha === null || senha === "") return;
+    if (senha.length < 8) { window.alert("A senha precisa ter pelo menos 8 caracteres."); return; }
+    updUser(i, "newPassword", senha);
+  };
   const setTodasAbas = (i, marcar) => updUser(i, "tabs", marcar ? PERM_TABS.map((t) => t.key) : []);
   const setTodosDeptos = (i, campo, lista, marcar) => updUser(i, campo, marcar ? [...lista] : []);
   const lnk = { fontSize: 11, textDecoration: "underline", cursor: "pointer", color: "var(--teal)", marginRight: 8 };
@@ -12088,7 +12158,7 @@ function SettingsView({ currentUser, users, setUsers, usersSave, salvarUsuarios 
                 <tr className="g-row" key={u.id}>
                   <td style={{ minWidth: 150 }}><EText value={u.name} onChange={(v) => updUser(i, "name", v)} /></td>
                   <td style={{ minWidth: 120 }}>{adm ? <span className="g-mono">{u.username}</span> : <EText value={u.username} onChange={(v) => updUser(i, "username", v)} mono />}</td>
-                  <td style={{ minWidth: 120 }}><EText value={u.password} onChange={(v) => updUser(i, "password", v)} mono /></td>
+                  <td style={{ minWidth: 120 }}><span className="g-btn g-keep" style={{ fontSize: 11, padding: "2px 8px" }} onClick={() => definirSenha(i)}>{u.newPassword ? "salvando…" : "Redefinir senha"}</span></td>
                   <td style={{ minWidth: 150 }}>
                     {adm ? <strong>Administrador</strong> : (
                       <select value={u.role === "viewer" ? "viewer" : "editor"} onChange={(e) => updUser(i, "role", e.target.value)}>
