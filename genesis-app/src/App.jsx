@@ -5894,7 +5894,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
         "Manutenção": r.nome, "Origem": r.origem, "Categoria": (r.cats || []).join(", "), "Área / localização": r.area || "", "Empresa": r.empresa || "", "Plano de ação": r.plano || "",
         "Impacto": r.impacto === "—" ? "" : r.impacto, "Material?": r.material ? "Sim" : "Não",
         "GEN": w.matGnsi || "", "Criação GEN": br(w.matGnsiData), "RC": w.matRc || "", "Criação RC": br(w.matRcData), "PO": r.po || "", "Criação PO": br(w.matPoData),
-        "Aprovadores (nome)": ap.map((a) => a.nome || "").join("; "), "Data aprovação": ap.map((a) => br(a.data)).join("; "), "Vínculo": w.vinculo || "", "Status": r.status || "", "ID (não alterar)": r.src === "V" ? "" : r.id,
+        "Aprovadores (nome)": ap.map((a) => a.nome || "").join("; "), "Data aprovação": ap.map((a) => br(a.data)).join("; "), "Vínculo": w.vinculo || "", "Status": r.status || "", "ID (não alterar)": r.src === "V" ? r.refKey : r.id,
       };
     });
     const dtf = (v) => (v ? String(v).replace("T", " ") : "");
@@ -6054,7 +6054,11 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
         const dtIso = (v) => { const t = String(v || "").trim(); if (!t) return ""; if (/^\d{4,6}(\.\d+)?$/.test(t) && Number(t) > 20000) { const d = new Date(Math.round((Number(t) - 25569) * 86400000)); return d.toISOString().slice(0, 10); } const m = t.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/); if (m) return `${m[3].length === 2 ? "20" + m[3] : m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`; return /^\d{4}-\d{2}-\d{2}/.test(t) ? t.slice(0, 10) : ""; };
         const todos = [...planningItems.map((x) => ({ k: "M", x })), ...docagemItems.map((x) => ({ k: "D", x }))];
         const porId = new Map(todos.map((t) => [String(t.x.id), t])), porNome = new Map(); todos.forEach((t) => { if (!porNome.has(nn(t.x.nome))) porNome.set(nn(t.x.nome), t); });
-        const casados = new Set(), vistos = new Set();
+        const casados = new Set(), vistos = new Set(), vistosV = new Set();
+        const virtualPorRef = new Map(), virtualPorNome = new Map();
+        rows.filter((r) => r.src === "V").forEach((r) => { virtualPorRef.set(r.refKey, r); if (!virtualPorNome.has(nn(r.nome))) virtualPorNome.set(nn(r.nome), r); });
+        const visiveis = new Set(rows.map((r) => r.key));
+        const planilhaComIds = json.some((row) => g(row, "ID (não alterar)", "ID"));
         const achar = (lista, v, pad) => lista.find((o) => nn(o) === nn(v)) || pad;
         const novosM = [], novosD = []; let dup = 0, vazio = 0;
         const upd = new Map(); /* id -> {k, x, g} */
@@ -6100,11 +6104,13 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
             upd.set(key, { k: ex.k, x: ex.x, G });
             return;
           }
+          const vir = (idv && virtualPorRef.get(idv)) || virtualPorNome.get(nn(nome));
+          if (vir) { if (vistosV.has(vir.refKey)) { dup++; return; } vistosV.add(vir.refKey); }
           if (vistos.has(nn(nome))) { dup++; return; }
           vistos.add(nn(nome));
           const base = { nome, ...(categoria.length ? { categoria } : {}), empresa: g(row, "Empresa"), planoAcao: g(row, "Plano de ação"), status, ...(decisao.length ? { decisao } : {}), ...mx, ...(dur > 0 ? { duracaoH: dur } : {}) };
           if (origem === "DNV") novosD.push({ id: uid("DOC"), ...base, localizacao: g(row, "Área / localização"), tipoPeriodo: "", necessitaMaterial: mat, poRelacionada: poV, previsaoExecucao: "", dataConclusao: "", linkedServiceId: null });
-          else novosM.push({ id: uid("PLAN"), ...base, origem, departamento: g(row, "Área / localização"), descricaoProblema: "", rc: g(row, "RC"), obs: g(row, "Observação"), precisaMaterial: mat, materialNecessario: g(row, "Material necessário"), poMaterial: poV, impacto: achar(IMPACT_LEVELS, g(row, "Impacto"), "Baixo"), dataExecucao: "", linkedServiceId: null, jobTipo: "", jobNo: "", justificativa: "" });
+          else novosM.push({ id: uid("PLAN"), ...base, ...(vir ? { refKey: vir.refKey, descricaoProblema: vir.desc || vir.info || "" } : {}), origem, departamento: g(row, "Área / localização"), descricaoProblema: "", rc: g(row, "RC"), obs: g(row, "Observação"), precisaMaterial: mat, materialNecessario: g(row, "Material necessário"), poMaterial: poV, impacto: achar(IMPACT_LEVELS, g(row, "Impacto"), "Baixo"), dataExecucao: "", linkedServiceId: null, jobTipo: "", jobNo: "", justificativa: "" });
         });
         /* aplica as alterações nos itens existentes (e muda de lista se a origem passar a/deixar de ser DNV) */
         const aplicar = ({ k, x, G }) => {
@@ -6115,12 +6121,14 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
         };
         const mudancas = [];
         upd.forEach((u) => { const novo = aplicar(u); const destino = (u.G.origem ? (u.G.origem === "DNV" ? "D" : "M") : u.k); const limpa = (o) => JSON.stringify(Object.fromEntries(Object.entries(o).filter(([k, v]) => k !== "id" && v !== "" && v !== undefined && v !== null && v !== false && !(Array.isArray(v) && !v.length)).sort(([x], [y]) => x.localeCompare(y)))); if (limpa(novo) !== limpa(u.x) || destino !== u.k) mudancas.push({ u, novo, destino }); });
-        const ausentes = [...planningItems.filter((x) => !x.refKey), ...docagemItems].filter((x) => funilAberto({ status: x.status || "A Executar" }) && !casados.has(String(x.id)));
+        /* planilha exportada do sistema (tem IDs): o que sumiu dela é excluído do sistema. Planilha sem IDs (modelo) só acrescenta. */
+        const ausentes = planilhaComIds && casados.size > 0 ? [...planningItems.filter((x) => !x.refKey && visiveis.has("M:" + x.id)), ...docagemItems.filter((x) => visiveis.has("D:" + x.id))].filter((x) => !casados.has(String(x.id))) : [];
         if (!novosM.length && !novosD.length && !mudancas.length && !ausentes.length) { alert(`Nada a alterar: a planilha está igual ao que já existe. Duplicados ignorados: ${dup}. Linhas sem nome: ${vazio}.`); return; }
         const lstMud = mudancas.slice(0, 10).map((m) => `• ${m.u.x.nome}${m.novo.nome !== m.u.x.nome ? ` → ${m.novo.nome}` : ""}`).join("\n");
-        if (!window.confirm(`Importar: ${novosM.length + novosD.length} item(ns) novo(s) e ATUALIZAR ${mudancas.length} item(ns) que já existem (nome/colunas passam a ser os da planilha).${mudancas.length ? `\n\n${lstMud}${mudancas.length > 10 ? `\n… e mais ${mudancas.length - 10}` : ""}` : ""}\n\nDuplicados ignorados: ${dup}. Linhas sem nome: ${vazio}.`)) return;
-        let excluir = false;
-        if (ausentes.length) excluir = window.confirm(`${ausentes.length} item(ns) em aberto NÃO constam mais nesta planilha:\n\n${ausentes.slice(0, 12).map((x) => "• " + x.nome).join("\n")}${ausentes.length > 12 ? `\n… e mais ${ausentes.length - 12}` : ""}\n\nOK = EXCLUIR de fato esses itens\nCancelar = MANTER (repetir) como estão`);
+        const grande = ausentes.length > 10 && ausentes.length > (casados.size + ausentes.length) * 0.3;
+        const txt = `SINCRONIZAR O MAPEAMENTO COM A PLANILHA\n\n• ${novosM.length + novosD.length} item(ns) novo(s)\n• ${mudancas.length} item(ns) atualizado(s)\n• ${ausentes.length} item(ns) EXCLUÍDO(S) (não estão mais na planilha)${lstMud ? `\n\nAtualizados:\n${lstMud}${mudancas.length > 10 ? `\n… e mais ${mudancas.length - 10}` : ""}` : ""}${ausentes.length ? `\n\nExcluídos:\n${ausentes.slice(0, 15).map((x) => "• " + x.nome + ((x.execucoes || []).length ? " (tem Port Call programado)" : "")).join("\n")}${ausentes.length > 15 ? `\n… e mais ${ausentes.length - 15}` : ""}` : ""}\n\nDuplicados ignorados: ${dup}. Linhas sem nome: ${vazio}.${grande ? "\n\n⚠ ATENÇÃO: muitos itens serão excluídos. Confira se a planilha é a completa." : ""}\n\nOK = aplicar tudo · Cancelar = não mexer em nada`;
+        if (!window.confirm(txt)) return;
+        const excluir = ausentes.length > 0;
         const idsAus = new Set(excluir ? ausentes.map((x) => String(x.id)) : []);
         const mapaMud = new Map(mudancas.map((m) => [String(m.u.x.id), m]));
         const novoM = [...mudancas.filter((m) => m.destino === "M" && m.u.k === "D").map((m) => m.novo)];
@@ -6137,7 +6145,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   const etapa1 = (
     <>
       <div className="g-panel" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-        <span style={{ fontSize: 12.5 }}>Importar em lote: baixe o modelo, preencha e importe. Itens que já existem (mesmo ID ou nome) são atualizados com os dados da planilha.</span>
+        <span style={{ fontSize: 12.5 }}>Importar sincroniza com a planilha: linhas novas entram, as que já existem (mesmo ID ou nome) são atualizadas e, se a planilha foi exportada daqui, as linhas que você apagou nela são excluídas do sistema. Nada é duplicado.</span>
         <span style={{ display: "flex", gap: 8 }}>
           <button className="g-btn" onClick={baixarModeloMapa}>Baixar modelo</button>
           <label className="g-btn" style={{ cursor: "pointer" }}>Importar planilha<input type="file" accept=".xlsx,.xls,.csv" style={{ display: "none" }} onChange={(e) => { importarMapa(e.target.files[0]); e.target.value = ""; }} /></label>
@@ -6727,7 +6735,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   const etapaB = (
     <>
       <div className="g-panel" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-        <span style={{ fontSize: 12.5 }}>Importar em lote: baixe o modelo, preencha e importe. Itens que já existem (mesmo ID ou nome) são atualizados com os dados da planilha.</span>
+        <span style={{ fontSize: 12.5 }}>Importar sincroniza com a planilha: linhas novas entram, as que já existem (mesmo ID ou nome) são atualizadas e, se a planilha foi exportada daqui, as linhas que você apagou nela são excluídas do sistema. Nada é duplicado.</span>
         <span style={{ display: "flex", gap: 8 }}>
           <button className="g-btn" onClick={baixarModeloMapa}>Baixar modelo</button>
           <label className="g-btn" style={{ cursor: "pointer" }}>Importar planilha<input type="file" accept=".xlsx,.xls,.csv" style={{ display: "none" }} onChange={(e) => { importarMapa(e.target.files[0]); e.target.value = ""; }} /></label>
