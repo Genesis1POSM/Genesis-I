@@ -1746,9 +1746,11 @@ export default function Root() {
     setLoaded(false);
     setLoadError(null);
     /* sessão guardada na aba: recupera o usuário; depois carrega usuários (sem senhas) e os dados */
+    /* as três consultas saem juntas (antes eram em fila) */
+    const pUs = apiFetch("/api/usuarios"), pSt = apiFetch("/api/state"); pUs.catch(() => {}); pSt.catch(() => {});
     apiFetch("/api/me").then((r) => { if (!r.ok) throw new Error("sessão"); return r.json(); })
-      .then((me) => { if (!cancelled) { setCurrentUser((cur) => cur || me.user); if (me.mustChange) setMustChange(true); } return apiFetch("/api/usuarios").then((r) => r.json()); })
-      .then((ul) => { if (!cancelled && ul && Array.isArray(ul.users)) { setUsers(ul.users); usersSalvos.current = JSON.stringify(ul.users); } return apiFetch("/api/state"); })
+      .then((me) => { if (!cancelled) { setCurrentUser((cur) => cur || me.user); if (me.mustChange) setMustChange(true); } return pUs.then((r) => r.json()); })
+      .then((ul) => { if (!cancelled && ul && Array.isArray(ul.users)) { setUsers(ul.users); usersSalvos.current = JSON.stringify(ul.users); } return pSt; })
       .then((r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json();
