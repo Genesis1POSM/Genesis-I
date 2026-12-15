@@ -1,10 +1,21 @@
 import express from "express";
 import path from "path";
+import crypto from "crypto";
 import { fileURLToPath } from "url";
-import { acharUsuario, mesclarMateriais, mesclarBordo, canonMat, chavesEditaveis, chavesBloqueadas } from "./matmerge.js";
+import { mesclarMateriais, mesclarBordo, canonMat, chavesEditaveis, chavesBloqueadas } from "./matmerge.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
+app.disable("x-powered-by");
+app.set("trust proxy", 1);
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "same-origin");
+  res.setHeader("Strict-Transport-Security", "max-age=15552000; includeSubDomains");
+  if (req.path.startsWith("/api")) res.setHeader("Cache-Control", "no-store");
+  next();
+});
 app.use(express.json({ limit: "60mb" }));
 
 const PORT = process.env.PORT || 3000;
@@ -19,7 +30,7 @@ const DATABASE_URL = process.env.DATABASE_URL;
      so `npm start` still works for a quick local test — but this
      mode does NOT persist across server restarts.
    ============================================================ */
-let getState, setState;
+let getState, setState, getSecret;
 
 if (DATABASE_URL) {
   const { default: pg } = await import("pg");
@@ -53,6 +64,18 @@ if (DATABASE_URL) {
     );
   `);
 
+  /* segredo de assinatura das sessões: fica em tabela própria (nunca vai para o navegador) */
+  await pool.query("CREATE TABLE IF NOT EXISTS app_secret (id INT PRIMARY KEY, secret TEXT NOT NULL)");
+  getSecret = async () => {
+    if (process.env.SESSION_SECRET) return process.env.SESSION_SECRET;
+    const { rows } = await pool.query("SELECT secret FROM app_secret WHERE id = 1");
+    if (rows[0]) return rows[0].secret;
+    const novo = crypto.randomBytes(48).toString("hex");
+    await pool.query("INSERT INTO app_secret (id, secret) VALUES (1, $1) ON CONFLICT (id) DO NOTHING", [novo]);
+    const r2 = await pool.query("SELECT secret FROM app_secret WHERE id = 1");
+    return r2.rows[0].secret;
+  };
+
   getState = async () => {
     const { rows } = await consulta("SELECT data FROM app_state WHERE id = 1");
     return rows[0]?.data ?? null;
@@ -78,19 +101,123 @@ if (DATABASE_URL) {
   };
   console.log("[genesis] Persistência: PostgreSQL conectado.");
 } else {
-  let memory = null;
+  let memory = null; const segMem = process.env.SESSION_SECRET || crypto.randomBytes(48).toString("hex");
+  getSecret = async () => segMem;
   getState = async () => memory;
   setState = async (partial) => { memory = { ...(memory || {}), ...partial }; return memory; };
   console.warn("[genesis] AVISO: DATABASE_URL não definida — usando memória local (não persiste entre reinícios do servidor).");
 }
 
 /* ============================================================
+   AUTENTICAÇÃO — senhas só no servidor (scrypt), sessão por token assinado
+   ============================================================ */
+const SEGREDO = await getSecret();
+const SESSAO_MS = 12 * 3600 * 1000;
+const hashSenha = (senha) => { const salt = crypto.randomBytes(16); return `s1$${salt.toString("hex")}$${crypto.scryptSync(String(senha), salt, 64).toString("hex")}`; };
+const confereSenha = (senha, h) => {
+  try {
+    const [v, saltHex, hashHex] = String(h || "").split("$"); if (v !== "s1") return false;
+    const a = crypto.scryptSync(String(senha), Buffer.from(saltHex, "hex"), 64); const b = Buffer.from(hashHex, "hex");
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  } catch { return false; }
+};
+const marca = (u) => crypto.createHash("sha256").update(String(u.passHash || "")).digest("hex").slice(0, 12);
+const criarToken = (u) => {
+  const corpo = Buffer.from(JSON.stringify({ i: u.id, e: Date.now() + SESSAO_MS, m: marca(u) })).toString("base64url");
+  return `${corpo}.${crypto.createHmac("sha256", SEGREDO).update(corpo).digest("base64url")}`;
+};
+const lerToken = (tok) => {
+  try {
+    const [corpo, sig] = String(tok || "").split("."); if (!corpo || !sig) return null;
+    const esperado = crypto.createHmac("sha256", SEGREDO).update(corpo).digest();
+    const dado = Buffer.from(sig, "base64url"); if (dado.length !== esperado.length || !crypto.timingSafeEqual(dado, esperado)) return null;
+    const p = JSON.parse(Buffer.from(corpo, "base64url").toString()); return p.e > Date.now() ? p : null;
+  } catch { return null; }
+};
+const ehAdmin = (u) => !!u && (u.admin === true || (u.admin === undefined && String(u.username || "").toLowerCase() === "lethicia"));
+/* usuário sem nenhum dado secreto (é o que o navegador pode receber) */
+const publico = (u) => { const { passHash, password, newPassword, ...resto } = u || {}; return resto; };
+const senhaFraca = (s) => String(s || "").length < 8;
+
+/* limite de tentativas de login: 8 erros por IP+usuário a cada 10 minutos */
+const tentativas = new Map();
+const bloqueado = (k) => { const t = tentativas.get(k); return !!t && t.n >= 8 && Date.now() - t.t < 600000; };
+const erroLogin = (k) => { const t = tentativas.get(k); if (!t || Date.now() - t.t >= 600000) tentativas.set(k, { n: 1, t: Date.now() }); else t.n += 1; };
+
+/* migração: senhas antigas em texto puro viram hash; todos trocam a senha no próximo login.
+   Banco sem usuários: cria o administrador inicial (senha em INITIAL_ADMIN_PASSWORD ou aleatória, mostrada uma vez no log). */
+async function prepararUsuarios() {
+  const d = (await getState()) || {};
+  let lista = Array.isArray(d.users) ? d.users : [];
+  let mudou = false;
+  if (!lista.length) {
+    const inicial = process.env.INITIAL_ADMIN_PASSWORD || crypto.randomBytes(9).toString("base64url");
+    lista = [{ id: "USR-" + crypto.randomBytes(4).toString("hex"), name: "Administrador", username: "lethicia", admin: true, passHash: hashSenha(inicial), mustChange: !process.env.INITIAL_ADMIN_PASSWORD }];
+    if (!process.env.INITIAL_ADMIN_PASSWORD) console.warn(`[genesis] BANCO SEM USUÁRIOS — administrador criado: usuário "lethicia", senha inicial: ${inicial} (troque no primeiro acesso)`);
+    mudou = true;
+  } else {
+    lista = lista.map((u) => {
+      if (u.passHash || u.password === undefined) { if ("password" in u) { const { password, ...r } = u; mudou = true; return r; } return u; }
+      mudou = true; const { password, ...r } = u;
+      return { ...r, passHash: hashSenha(password), mustChange: true };   /* as senhas antigas estavam visíveis no navegador: todos trocam no próximo acesso */
+    });
+  }
+  if (mudou) { await setState({ users: lista }); console.log("[genesis] usuários migrados para senhas com hash."); }
+}
+await prepararUsuarios();
+
+const autenticar = async (req, res, next) => {
+  const h = req.get("authorization") || ""; const p = lerToken(h.startsWith("Bearer ") ? h.slice(7) : "");
+  if (!p) return res.status(401).json({ error: "Sessão expirada. Entre novamente." });
+  const d = (await getState()) || {};
+  const u = (d.users || []).find((x) => x.id === p.i);
+  if (!u || marca(u) !== p.m) return res.status(401).json({ error: "Sessão expirada. Entre novamente." });
+  req.user = u; req.estado = d; next();
+};
+const soAdmin = (req, res, next) => (ehAdmin(req.user) ? next() : res.status(403).json({ error: "Somente o administrador." }));
+
+app.post("/api/login", async (req, res) => {
+  try {
+    const nome = String((req.body && req.body.username) || "").trim().toLowerCase(); const senha = String((req.body && req.body.password) || "");
+    const chave = `${req.ip}|${nome}`;
+    if (bloqueado(chave)) return res.status(429).json({ error: "Muitas tentativas. Aguarde 10 minutos e tente de novo." });
+    const d = (await getState()) || {};
+    const u = (d.users || []).find((x) => String(x.username || "").trim().toLowerCase() === nome);
+    /* mesmo tempo de resposta existindo ou não o usuário */
+    const ok = confereSenha(senha, u ? u.passHash : "s1$00$00") && !!u;
+    if (!ok) { erroLogin(chave); return res.status(401).json({ error: "Usuário ou senha inválidos." }); }
+    tentativas.delete(chave);
+    res.json({ token: criarToken(u), user: publico(u), mustChange: u.mustChange === true });
+  } catch (e) { console.error(e); res.status(500).json({ error: "Falha no login." }); }
+});
+
+app.use("/api", (req, res, next) => (req.path === "/login" ? next() : autenticar(req, res, next)));
+
+app.get("/api/me", (req, res) => res.json({ user: publico(req.user), mustChange: req.user.mustChange === true }));
+
+/* qualquer usuário troca a PRÓPRIA senha */
+app.post("/api/senha", async (req, res) => {
+  try {
+    const { atual, nova } = req.body || {};
+    if (!confereSenha(atual, req.user.passHash)) return res.status(400).json({ error: "Senha atual incorreta." });
+    if (senhaFraca(nova)) return res.status(400).json({ error: "A nova senha precisa ter pelo menos 8 caracteres." });
+    if (nova === atual) return res.status(400).json({ error: "A nova senha precisa ser diferente da atual." });
+    const lista = (req.estado.users || []).map((u) => (u.id === req.user.id ? { ...u, passHash: hashSenha(nova), mustChange: false } : u));
+    await setState({ users: lista });
+    const novo = lista.find((u) => u.id === req.user.id);
+    res.json({ ok: true, token: criarToken(novo) });
+  } catch (e) { console.error(e); res.status(500).json({ error: "Falha ao trocar a senha." }); }
+});
+
+/* ============================================================
    API
    ============================================================ */
 app.get("/api/state", async (req, res) => {
   try {
-    const data = await getState();
+    const bruto = await getState();
+    const data = bruto ? { ...bruto } : bruto;    /* cópia: nunca altera o que está guardado */
     if (data && Array.isArray(data.matReqs)) data.matReqs = canonMat(data.matReqs);
+    if (data) delete data.users;                 /* usuários/senhas nunca vão por aqui */
     res.json({ data });
   } catch (err) {
     console.error(err);
@@ -110,8 +237,8 @@ app.get("/api/materiais", async (req, res) => {
 
 app.get("/api/usuarios", async (req, res) => {
   try {
-    const d = (await getState()) || {};
-    res.json({ users: Array.isArray(d.users) ? d.users : [] });
+    const d = req.estado || (await getState()) || {};
+    res.json({ users: (Array.isArray(d.users) ? d.users : []).map(publico) });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Falha ao carregar usuários." });
@@ -144,19 +271,24 @@ app.get("/api/bordo", async (req, res) => {
   }
 });
 
-app.put("/api/usuarios", async (req, res) => {
+app.put("/api/usuarios", soAdmin, async (req, res) => {
   try {
     const lista = req.body && req.body.users;
     if (!Array.isArray(lista) || !lista.length) return res.status(400).json({ error: "Lista de usuários inválida." });
-    const atual = (await getState()) || {};
-    const ehAdm = (u) => !!u && (u.admin === true || (u.admin === undefined && String(u.username || "").toLowerCase() === "lethicia"));
-    if (Array.isArray(atual.users) && atual.users.length) {
-      const nome = req.get("x-genesis-user");
-      const quem = acharUsuario(atual.users, nome, req.get("x-genesis-pass")) || acharUsuario(atual.users, nome, req.get("x-genesis-oldpass"));
-      if (!ehAdm(quem)) return res.status(403).json({ error: "Somente o administrador (com usuário e senha válidos) pode salvar usuários. Entre de novo." });
+    const atual = req.estado.users || [];
+    const final = [];
+    for (const u of lista) {
+      const antes = atual.find((x) => x.id === u.id);
+      const base = publico(u); delete base.mustChange;
+      const novo = u.newPassword;
+      if (novo !== undefined && novo !== "" && senhaFraca(novo)) return res.status(400).json({ error: `A senha de "${u.username}" precisa ter pelo menos 8 caracteres.` });
+      if (!antes && !novo) return res.status(400).json({ error: `Defina uma senha para o novo usuário "${u.username}".` });
+      final.push({ ...base, passHash: novo ? hashSenha(novo) : antes.passHash, mustChange: novo ? true : (antes ? antes.mustChange === true : false) });
     }
-    if (!lista.some(ehAdm)) return res.status(400).json({ error: "A lista precisa manter pelo menos um administrador." });
-    await setState({ users: lista });
+    const nomes = final.map((u) => String(u.username || "").trim().toLowerCase());
+    if (new Set(nomes).size !== nomes.length || nomes.some((n) => !n)) return res.status(400).json({ error: "Nomes de usuário vazios ou repetidos." });
+    if (!final.some(ehAdmin)) return res.status(400).json({ error: "A lista precisa manter pelo menos um administrador." });
+    await setState({ users: final });
     res.json({ ok: true });
   } catch (err) {
     console.error(err);
@@ -173,12 +305,12 @@ async function salvarEstado(req, res) {
     {
       /* Visualizador (não admin) só pode gravar Materiais e Registro de Bordo; qualquer outra chave é descartada */
       const atualU = (await getState()) || {}; atualCache = atualU;
-      const u0 = acharUsuario(atualU.users, req.get("x-genesis-user"), req.get("x-genesis-pass"));
+      const u0 = (atualU.users || []).find((x) => x.id === req.user.id) || req.user;
+      delete data.users;                      /* usuários só mudam por PUT /api/usuarios (administrador) */
       /* a lista de usuários/permissões só pode ser gravada pelo administrador: um navegador antigo de outra pessoa
          (com a lista desatualizada) não pode mais sobrescrever usuários e permissões recém-criados */
       const ehAdm0 = !!u0 && (u0.admin === true || (u0.admin === undefined && String(u0.username || "").toLowerCase() === "lethicia"));
       /* usuários agora são gravados só por PUT /api/usuarios; aqui só entram se o servidor ainda não tiver nenhum (primeira carga) */
-      if ("users" in data && Array.isArray(atualU.users) && atualU.users.length && !ehAdm0) delete data.users;
       if (u0 && u0.role === "viewer" && !(u0.admin === true || (u0.admin === undefined && String(u0.username || "").toLowerCase() === "lethicia"))) {
         const liberadas = ["matReqs", "matDeleted", "tmBordo", "bordoDeleted", ...chavesEditaveis(u0)];
         for (const k of Object.keys(data)) if (!liberadas.includes(k)) delete data[k];
@@ -191,7 +323,7 @@ async function salvarEstado(req, res) {
       /* Materiais: quem salva é identificado pelo usuário/senha enviados nos cabeçalhos e só consegue
          alterar as linhas do seu departamento (Almoxarifado e administrador: todas) */
       const atual = atualCache || (await getState()) || {};
-      const usuario = acharUsuario(atual.users, req.get("x-genesis-user"), req.get("x-genesis-pass"));
+      const usuario = req.user;
       const r = mesclarMateriais(atual.matReqs, atual.matDeleted, data.matReqs, data.matDeleted, usuario);
       data.matReqs = r.rows; data.matDeleted = r.deleted;
       extra = { matReqs: r.rows, matDeleted: r.deleted };
@@ -199,7 +331,7 @@ async function salvarEstado(req, res) {
     if (Array.isArray(data.tmBordo)) {
       /* Registro de Bordo: mesma regra por departamento (administrador edita tudo) */
       const atual = atualCache || (await getState()) || {};
-      const usuario = acharUsuario(atual.users, req.get("x-genesis-user"), req.get("x-genesis-pass"));
+      const usuario = req.user;
       const r = mesclarBordo(atual.tmBordo, atual.bordoDeleted, data.tmBordo, data.bordoDeleted, usuario);
       data.tmBordo = r.rows; data.bordoDeleted = r.deleted;
       extra = { ...extra, tmBordo: r.rows, bordoDeleted: r.deleted };
