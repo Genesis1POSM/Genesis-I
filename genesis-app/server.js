@@ -5,6 +5,7 @@ import { fileURLToPath } from "url";
 import { mesclarMateriais, mesclarBordo, canonMat, chavesEditaveis, chavesBloqueadas } from "./matmerge.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = process.env.PORT || 3000;
 const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
@@ -16,9 +17,30 @@ app.use((req, res, next) => {
   if (req.path.startsWith("/api")) res.setHeader("Cache-Control", "no-store");
   next();
 });
+/* O servidor abre a porta NA HORA e só libera a API depois que o banco responde:
+   assim o Render não devolve 502 enquanto o banco acorda. */
+let pronto = false;
+app.use((req, res, next) => {
+  if (pronto) return next();
+  if (req.path.startsWith("/api")) return res.status(503).json({ error: "Servidor iniciando, tente de novo em alguns segundos." });
+  res.status(503).set("Retry-After", "5").type("html").send('<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="4"><body style="font-family:sans-serif;padding:40px;color:#444">Iniciando o Genesis I… a página recarrega sozinha.</body>');
+});
+app.listen(PORT, () => console.log(`[genesis] Porta ${PORT} aberta; aguardando o banco…`));
 app.use(express.json({ limit: "60mb" }));
+/* respostas JSON grandes (o estado inteiro) também vão comprimidas */
+app.use("/api", (req, res, next) => {
+  const json = res.json.bind(res);
+  res.json = (obj) => {
+    const texto = JSON.stringify(obj);
+    if (texto.length < 4096 || !/gzip/.test(req.get("accept-encoding") || "")) return json(obj);
+    zlib.gzip(texto, (err, buf) => { if (err) return json(obj); res.setHeader("Content-Type", "application/json; charset=utf-8"); res.setHeader("Content-Encoding", "gzip"); res.setHeader("Vary", "Accept-Encoding"); res.end(buf); });
+    return res;
+  };
+  next();
+});
 
-const PORT = process.env.PORT || 3000;
+
+
 const DATABASE_URL = process.env.DATABASE_URL;
 
 /* ============================================================
@@ -137,6 +159,7 @@ const lerToken = (tok) => {
 const ehAdmin = (u) => !!u && (u.admin === true || (u.admin === undefined && String(u.username || "").toLowerCase() === "lethicia"));
 /* usuário sem nenhum dado secreto (é o que o navegador pode receber) */
 const publico = (u) => { const { passHash, password, newPassword, ...resto } = u || {}; return resto; };
+let usuariosCache = null;
 const senhaFraca = (s) => String(s || "").length < 8;
 
 /* limite de tentativas de login: 8 erros por IP+usuário a cada 10 minutos */
@@ -163,16 +186,21 @@ async function prepararUsuarios() {
     });
   }
   if (mudou) { await setState({ users: lista }); console.log("[genesis] usuários migrados para senhas com hash."); }
+  usuariosCache = lista;
 }
 await prepararUsuarios();
+
+/* usuários ficam em memória: evita ler o JSON inteiro do banco a cada requisição */
+const getUsuarios = async () => { if (!usuariosCache) usuariosCache = ((await getState()) || {}).users || []; return usuariosCache; };
+const gravarUsuarios = async (lista) => { await setState({ users: lista }); usuariosCache = lista; };
 
 const autenticar = async (req, res, next) => {
   const h = req.get("authorization") || ""; const p = lerToken(h.startsWith("Bearer ") ? h.slice(7) : "");
   if (!p) return res.status(401).json({ error: "Sessão expirada. Entre novamente." });
-  const d = (await getState()) || {};
-  const u = (d.users || []).find((x) => x.id === p.i);
+  const lista = await getUsuarios();
+  const u = lista.find((x) => x.id === p.i);
   if (!u || marca(u) !== p.m) return res.status(401).json({ error: "Sessão expirada. Entre novamente." });
-  req.user = u; req.estado = d; next();
+  req.user = u; req.usuarios = lista; next();
 };
 const soAdmin = (req, res, next) => (ehAdmin(req.user) ? next() : res.status(403).json({ error: "Somente o administrador." }));
 
@@ -181,8 +209,7 @@ app.post("/api/login", async (req, res) => {
     const nome = String((req.body && req.body.username) || "").trim().toLowerCase(); const senha = String((req.body && req.body.password) || "");
     const chave = `${req.ip}|${nome}`;
     if (bloqueado(chave)) return res.status(429).json({ error: "Muitas tentativas. Aguarde 10 minutos e tente de novo." });
-    const d = (await getState()) || {};
-    const u = (d.users || []).find((x) => String(x.username || "").trim().toLowerCase() === nome);
+    const u = (await getUsuarios()).find((x) => String(x.username || "").trim().toLowerCase() === nome);
     /* mesmo tempo de resposta existindo ou não o usuário */
     const ok = confereSenha(senha, u ? u.passHash : "s1$00$00") && !!u;
     if (!ok) { erroLogin(chave); return res.status(401).json({ error: "Usuário ou senha inválidos." }); }
@@ -202,8 +229,8 @@ app.post("/api/senha", async (req, res) => {
     if (!confereSenha(atual, req.user.passHash)) return res.status(400).json({ error: "Senha atual incorreta." });
     if (senhaFraca(nova)) return res.status(400).json({ error: "A nova senha precisa ter pelo menos 8 caracteres." });
     if (nova === atual) return res.status(400).json({ error: "A nova senha precisa ser diferente da atual." });
-    const lista = (req.estado.users || []).map((u) => (u.id === req.user.id ? { ...u, passHash: hashSenha(nova), mustChange: false } : u));
-    await setState({ users: lista });
+    const lista = req.usuarios.map((u) => (u.id === req.user.id ? { ...u, passHash: hashSenha(nova), mustChange: false } : u));
+    await gravarUsuarios(lista);
     const novo = lista.find((u) => u.id === req.user.id);
     res.json({ ok: true, token: criarToken(novo) });
   } catch (e) { console.error(e); res.status(500).json({ error: "Falha ao trocar a senha." }); }
@@ -237,8 +264,7 @@ app.get("/api/materiais", async (req, res) => {
 
 app.get("/api/usuarios", async (req, res) => {
   try {
-    const d = req.estado || (await getState()) || {};
-    res.json({ users: (Array.isArray(d.users) ? d.users : []).map(publico) });
+    res.json({ users: req.usuarios.map(publico) });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Falha ao carregar usuários." });
@@ -275,7 +301,7 @@ app.put("/api/usuarios", soAdmin, async (req, res) => {
   try {
     const lista = req.body && req.body.users;
     if (!Array.isArray(lista) || !lista.length) return res.status(400).json({ error: "Lista de usuários inválida." });
-    const atual = req.estado.users || [];
+    const atual = req.usuarios;
     const final = [];
     for (const u of lista) {
       const antes = atual.find((x) => x.id === u.id);
@@ -288,7 +314,7 @@ app.put("/api/usuarios", soAdmin, async (req, res) => {
     const nomes = final.map((u) => String(u.username || "").trim().toLowerCase());
     if (new Set(nomes).size !== nomes.length || nomes.some((n) => !n)) return res.status(400).json({ error: "Nomes de usuário vazios ou repetidos." });
     if (!final.some(ehAdmin)) return res.status(400).json({ error: "A lista precisa manter pelo menos um administrador." });
-    await setState({ users: final });
+    await gravarUsuarios(final);
     res.json({ ok: true });
   } catch (err) {
     console.error(err);
@@ -345,6 +371,31 @@ async function salvarEstado(req, res) {
 }
 
 /* ============================================================
+   COMPRESSÃO — o plano gratuito é lento; texto comprimido carrega 4-5x mais rápido
+   ============================================================ */
+import zlib from "zlib";
+import fs from "fs";
+const TIPOS = { ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".html": "text/html; charset=utf-8", ".svg": "image/svg+xml", ".json": "application/json", ".map": "application/json" };
+const estaticos = new Map();
+(function carregar(dir, base = "") {
+  let itens = []; try { itens = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  for (const it of itens) {
+    const p = path.join(dir, it.name), url = `${base}/${it.name}`;
+    if (it.isDirectory()) { carregar(p, url); continue; }
+    const ext = path.extname(it.name).toLowerCase(); if (!TIPOS[ext] || ext === ".map") continue;
+    const buf = fs.readFileSync(p); estaticos.set(url, { tipo: TIPOS[ext], gz: zlib.gzipSync(buf, { level: 9 }), raw: buf, hash: url.startsWith("/assets/") });
+  }
+})(path.join(__dirname, "dist"));
+app.use((req, res, next) => {
+  if (req.method !== "GET" && req.method !== "HEAD") return next();
+  const url = req.path === "/" ? "/index.html" : req.path; const f = estaticos.get(url); if (!f) return next();
+  res.setHeader("Content-Type", f.tipo); res.setHeader("Vary", "Accept-Encoding");
+  res.setHeader("Cache-Control", f.hash ? "public, max-age=31536000, immutable" : "no-cache");
+  if (/gzip/.test(req.get("accept-encoding") || "")) { res.setHeader("Content-Encoding", "gzip"); return res.end(f.gz); }
+  res.end(f.raw);
+});
+
+/* ============================================================
    STATIC FRONTEND (Vite build output)
    ============================================================ */
 /* erros (ex.: corpo grande demais) voltam em JSON, para o portal mostrar o motivo certo */
@@ -355,6 +406,5 @@ app.get("*", (req, res) => {
   res.sendFile(path.join(__dirname, "dist", "index.html"));
 });
 
-app.listen(PORT, () => {
-  console.log(`[genesis] Servidor rodando na porta ${PORT}`);
-});
+pronto = true;
+console.log(`[genesis] Servidor pronto na porta ${PORT}`);
