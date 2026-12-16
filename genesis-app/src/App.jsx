@@ -10573,20 +10573,38 @@ function MaterialsView({ setExportXlsxFn, setReportFn, matReqs, setMatReqs, setM
            departamento + SAP (+ TM Master, se informado). Se a linha traz uma PO diferente da já registrada,
            é outro pedido e entra como nova. Cada requisição existente é atualizada no máximo uma vez. */
         const usados = new Set();
-        const casar = (r) => {
+        const porDescSemTm = new Map();
+        existentes.forEach((x) => { const k = x.departamento + "|" + nrm(x.descricao); (porDescSemTm.get(k) || porDescSemTm.set(k, []).get(k)).push(x); });
+        const livre = (x) => !usados.has(x.id);
+        const casar = (r, qtdSapNoArquivo) => {
+          const mesmaPo = (x) => r.po && String(x.po || "") === r.po && String(x.linhaPo || "") === String(r.linhaPo || "");
+          const poIgual = (x) => r.po && String(x.po || "") === r.po;
+          const poLivre = (x) => !String(x.po || "").trim() || !r.po;
           let ex = r.id ? porId.get(r.id) : null;
-          if (ex && usados.has(ex.id)) ex = null;
+          if (ex && !livre(ex)) ex = null;
           if (!ex && r.sap) {
-            const c = (porSap.get(r.departamento + "|" + r.sap) || []).filter((x) => !usados.has(x.id) && (!r.tmMaster || String(x.tmMaster || "") === r.tmMaster));
-            ex = c.find((x) => r.po && String(x.po || "") === r.po && String(x.linhaPo || "") === (r.linhaPo || "")) || c.find((x) => !String(x.po || "").trim() || !r.po);
+            const c = (porSap.get(r.departamento + "|" + r.sap) || []).filter((x) => livre(x) && (!r.tmMaster || !x.tmMaster || String(x.tmMaster) === r.tmMaster));
+            ex = c.find(mesmaPo) || c.find(poIgual) || c.find(poLivre) || null;
+            /* a planilha traz UMA linha para esse SAP e o sistema tem UMA: é o mesmo item, a PO nova substitui a antiga */
+            if (!ex && c.length === 1 && qtdSapNoArquivo === 1) ex = c[0];
           }
-          if (!ex && !r.sap && r.descricao) {
-            const c = (porDesc.get(r.departamento + "|" + nrm(r.tmMaster) + "|" + nrm(r.descricao)) || []).filter((x) => !usados.has(x.id));
-            ex = c.find((x) => r.po && String(x.po || "") === r.po) || c.find((x) => !String(x.po || "").trim() || !r.po) || null;
+          if (!ex && r.descricao) {
+            const c1 = (porDesc.get(r.departamento + "|" + nrm(r.tmMaster) + "|" + nrm(r.descricao)) || []).filter(livre);
+            ex = c1.find(mesmaPo) || c1.find(poIgual) || c1.find(poLivre) || null;
+            if (!ex) {
+              /* mesma descrição (sem olhar TM Master), mas só contra itens que ainda não têm SAP ou têm o mesmo SAP */
+              const c2 = (porDescSemTm.get(r.departamento + "|" + nrm(r.descricao)) || []).filter((x) => livre(x) && (!x.sap || !r.sap || String(x.sap) === r.sap));
+              ex = c2.find(mesmaPo) || c2.find(poIgual) || c2.find(poLivre) || null;
+            }
           }
           if (ex) usados.add(ex.id);
           return ex;
         };
+        /* quantas linhas a planilha tem por departamento+SAP (para saber se é 1 para 1) */
+        const deptoDe = (v) => MAT_DEPTS.find((d) => nrm(d) === nrm(v)) || "";
+        const sapQtd = new Map(), chavesVistas = new Set(), deptosNoArquivo = new Set();
+        json.forEach((row) => { const o = {}; Object.entries(row).forEach(([h, v]) => { const k = mapa[nrm(h)]; if (k) o[k] = v; }); const d = deptoDe(o.departamento), sp = String(o.sap ?? "").trim(); if (d) deptosNoArquivo.add(d); if (d && sp) sapQtd.set(d + "|" + sp, (sapQtd.get(d + "|" + sp) || 0) + 1); });
+        let repetidasNoArquivo = 0;
         json.forEach((row) => {
           const r = {};
           Object.entries(row).forEach(([h, v]) => { const k = mapa[nrm(h)]; if (k) r[k] = v; });
@@ -10600,20 +10618,47 @@ function MaterialsView({ setExportXlsxFn, setReportFn, matReqs, setMatReqs, setM
           ["quantidade", "valor"].forEach((k) => { const t = aNum(r[k]); if (t !== "") lim[k] = t; });
           const pick = (k, lista, padrao) => { const t = String(r[k] ?? "").trim(); if (!t) return; const SIN = { "em aberto": "Aberto", "aberta": "Aberto", "aberto": "Aberto", "fechada": "Fechado", "encerrado": "Fechado", "standby": "Stand By", "stand by": "Stand By" }; const m = lista.find((o) => nrm(o) === nrm(SIN[nrm(t)] || t)); if (m) lim[k] = m; else rep.valorAjustado++; };
           pick("status", MAT_STATUS2); pick("statusProcesso", MAT_PROC); pick("priority", PRIORITY);
-          const ex = casar({ ...lim, sap: lim.sap || "", po: lim.po || "", linhaPo: lim.linhaPo || "", descricao: lim.descricao || "", tmMaster: lim.tmMaster || "" });
+          /* a mesma linha repetida dentro da própria planilha vale uma vez só */
+          const chave = [depto, nrm(lim.sap), nrm(lim.po), nrm(lim.linhaPo), nrm(lim.tmMaster), nrm(lim.descricao), lim.quantidade ?? "", lim.valor ?? ""].join("|");
+          if ((lim.sap || lim.descricao) && chavesVistas.has(chave)) { repetidasNoArquivo++; return; }
+          chavesVistas.add(chave);
+          const ex = casar({ ...lim, sap: lim.sap || "", po: lim.po || "", linhaPo: lim.linhaPo || "", descricao: lim.descricao || "", tmMaster: lim.tmMaster || "" }, sapQtd.get(depto + "|" + (lim.sap || "")) || 0);
           if (ex) { if (pode(ex.departamento)) { mudancas.set(ex.id, { ...(mudancas.get(ex.id) || {}), ...lim, departamento: ex.departamento, id: ex.id }); rep.atual++; } else rep.outroDepto++; return; }
           if (!lim.descricao) { rep.semDesc++; return; }
           novasLinhas.push({ tmMaster: "", priority: "Média", sap: "", justificativa: "", status: "Em Processo de Compras", statusProcesso: "Aberto", oe: "", dataSolicitacao: todayISO(), reserva: "", rc: "", po: "", linhaPo: "", valor: "", eta: "", dataRecebimento: "", obs: "", quantidade: 1, ...lim, id: uid("MAT"), upd: Date.now() });
           rep.novas++;
         });
         const agora = Date.now();
-        setMatReqs((rows) => [...novasLinhas, ...rows.map((x) => (mudancas.has(x.id) && pode(x.departamento) ? { ...x, ...mudancas.get(x.id), upd: agora } : x))]);
+        /* substituição: requisições dos departamentos que estão na planilha e que NÃO constam mais nela */
+        const sumiram = usados.size > 0 ? existentes.filter((x) => deptosNoArquivo.has(x.departamento) && pode(x.departamento) && !usados.has(x.id)) : [];
+        let idsSumiram = new Set();
+        if (sumiram.length && window.confirm(`SUBSTITUIR PELA PLANILHA\n\n${rep.novas} nova(s) · ${rep.atual} atualizada(s) (sem duplicar)\n\n${sumiram.length} requisição(ões) do sistema NÃO constam mais na planilha:\n${sumiram.slice(0, 12).map((x) => "• " + (x.sap ? x.sap + " – " : "") + (x.descricao || x.id)).join("\n")}${sumiram.length > 12 ? `\n… e mais ${sumiram.length - 12}` : ""}\n\nOK = EXCLUIR essas requisições (a planilha passa a ser a base)\nCancelar = MANTER as que já estão no sistema`)) idsSumiram = new Set(sumiram.map((x) => x.id));
+        if (idsSumiram.size) setMatDeleted((d) => [...new Set([...(d || []), ...idsSumiram])]);
+        setMatReqs((rows) => [...novasLinhas, ...rows.filter((x) => !idsSumiram.has(x.id)).map((x) => (mudancas.has(x.id) && pode(x.departamento) ? { ...x, ...mudancas.get(x.id), upd: agora } : x))]);
         setPag(0);
         const ign = [rep.outroDepto && `${rep.outroDepto} de outro departamento`, rep.semDepto && `${rep.semDepto} com departamento que não existe na lista (${[...deptDesconhecidos].map(([n, q]) => `${n}: ${q}`).join(", ")})`, rep.semDesc && `${rep.semDesc} sem descrição`].filter(Boolean);
-        setImpMsg({ ok: rep.novas + rep.atual > 0, txt: `Importação concluída: ${rep.novas} nova(s), ${rep.atual} atualizada(s).` + (ign.length ? ` Ignoradas: ${ign.join(", ")}.` : "") + (rep.valorAjustado ? ` ${rep.valorAjustado} valor(es) de lista não reconhecido(s) (status/processo/prioridade) usaram o padrão ou foram mantidos.` : "") });
+        setImpMsg({ ok: rep.novas + rep.atual > 0, txt: `Importação concluída: ${rep.novas} nova(s), ${rep.atual} atualizada(s)` + (idsSumiram.size ? `, ${idsSumiram.size} excluída(s)` : "") + (repetidasNoArquivo ? `, ${repetidasNoArquivo} linha(s) repetida(s) na planilha ignorada(s)` : "") + "." + (ign.length ? ` Ignoradas: ${ign.join(", ")}.` : "") + (rep.valorAjustado ? ` ${rep.valorAjustado} valor(es) de lista não reconhecido(s) (status/processo/prioridade) usaram o padrão ou foram mantidos.` : "") });
       } catch (err) { setImpMsg({ ok: false, txt: "Não consegui ler a planilha: " + err.message }); }
     }, 30);
     reader.readAsArrayBuffer(file);
+  };
+
+  /* requisições duplicadas que já estão no sistema (mesmo depto + SAP + PO + linha + TM Master + descrição): mantém a mais completa */
+  const duplicadasAgora = () => {
+    const grupos = new Map();
+    matReqs.forEach((x) => { if (!(x.sap || x.descricao)) return; const k = [x.departamento, nrm(x.sap), nrm(x.po), nrm(x.linhaPo), nrm(x.tmMaster), nrm(x.descricao)].join("|"); (grupos.get(k) || grupos.set(k, []).get(k)).push(x); });
+    const sobra = [];
+    grupos.forEach((l) => { if (l.length < 2) return; const peso = (x) => Object.values(x).filter((v) => v !== "" && v != null).length; const ord = [...l].sort((a, b) => peso(b) - peso(a) || (b.upd || 0) - (a.upd || 0)); sobra.push(...ord.slice(1).filter((x) => pode(x.departamento))); });
+    return sobra;
+  };
+  const removerDuplicadas = () => {
+    const sobra = duplicadasAgora();
+    if (!sobra.length) { setImpMsg({ ok: true, txt: "Nenhuma requisição duplicada encontrada." }); return; }
+    if (!window.confirm(`${sobra.length} requisição(ões) duplicada(s) (mesmo departamento, SAP, PO, linha, TM Master e descrição).\n\nVai ficar a mais completa de cada grupo e as outras serão excluídas.\n\nExemplos:\n${sobra.slice(0, 8).map((x) => "• " + (x.sap ? x.sap + " – " : "") + (x.descricao || x.id)).join("\n")}\n\nExcluir as duplicadas?`)) return;
+    const ids = new Set(sobra.map((x) => x.id));
+    setMatReqs((rows) => rows.filter((x) => !ids.has(x.id)));
+    setMatDeleted((d) => [...new Set([...(d || []), ...ids])]);
+    setImpMsg({ ok: true, txt: `${ids.size} duplicada(s) removida(s).` });
   };
 
   const filtered = useMemo(() => {
@@ -10704,7 +10749,8 @@ function MaterialsView({ setExportXlsxFn, setReportFn, matReqs, setMatReqs, setM
           {podeCriar && <button className="g-btn primary g-keep" onClick={() => setNovo(novo ? null : rascunho())}><Plus size={14} />{novo ? "Fechar formulário" : "Nova requisição"}</button>}
           {podeCriar && <><input ref={fileRef} type="file" accept=".xlsx,.xls" style={{ display: "none" }} onChange={importar} />
             <button className="g-btn" onClick={() => fileRef.current?.click()} title="Importa várias requisições de uma planilha Excel (só as do seu departamento)"><Upload size={14} />Importar Excel</button>
-            <button className="g-btn" onClick={baixarModelo} title="Baixa a planilha modelo com as colunas e as listas permitidas"><Download size={14} />Baixar modelo</button></>}
+            <button className="g-btn" onClick={baixarModelo} title="Baixa a planilha modelo com as colunas e as listas permitidas"><Download size={14} />Baixar modelo</button>
+            <button className="g-btn" onClick={removerDuplicadas} title="Procura requisições repetidas que já estão no sistema e deixa só a mais completa de cada grupo">Remover duplicadas</button></>}
           <button className="g-btn g-keep" onClick={gerarRelatorio} title="Exporta em planilha (.xlsx) as requisições do filtro atual, com uma aba de resumo"><Download size={14} />Exportar relatório</button>
           <input value={f.busca} onChange={(e) => setF((p) => ({ ...p, busca: e.target.value }))} placeholder="buscar TM Master, SAP, descrição, PO, RC, OE..." style={{ ...sel, minWidth: 280, padding: "7px 10px" }} />
           <FiltroBusca value={f.dept} onChange={(v) => setF((p) => ({ ...p, dept: v }))} options={MAT_DEPTS} todos="Todos os departamentos" style={sel} />
