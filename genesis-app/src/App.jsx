@@ -5812,6 +5812,13 @@ const pctAcumDe = (it) => execsDe(it).reduce((t, e) => t + (Number(e.pct) || 0),
 const mesLabelPt = (ym) => { const [y, m] = String(ym).split("-"); const n = ["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"][Number(m) - 1] || ym; return `${n.charAt(0).toUpperCase()}${n.slice(1)} de ${y}`; };
 const FUNIL_CATEGORIAS = ["Corretiva", "Preventiva", "DNV", "Operação", "Parada Técnica", "Docagem", "Outros"];
 const catsDe = (v, docagem) => (Array.isArray(v) ? v : v ? [v] : docagem ? ["Docagem"] : []);
+const SPEC_CAMPOS = [["componente", "Componente / Equipamento", 2], ["tag", "TAG / Nº do equipamento", 1], ["fabricante", "Fabricante", 1], ["modelo", "Modelo", 1], ["serie", "Nº de série", 1], ["pn", "Part number", 1], ["capacidade", "Capacidade / Vazão", 1], ["pressao", "Pressão / Rotação", 1], ["potencia", "Potência", 1], ["peso", "Peso / Dimensões", 1], ["horas", "Horas de operação", 1]];
+const ACAO_STATUS = ["Pendente", "Em andamento", "Concluída"];
+const ACAO_COR = { "Pendente": ["#e5e7eb", "#475569"], "Em andamento": ["#fef3c7", "#b45309"], "Concluída": ["#d1fae5", "#047857"] };
+const specDe = (w) => (w && typeof w.spec === "object" && w.spec) || {};
+const temSpec = (w) => { const sp = specDe(w); return Object.entries(sp).some(([k, v]) => (k === "anexos" ? Array.isArray(v) && v.length : String(v || "").trim())); };
+const acoesDe = (w) => (Array.isArray(w && w.acoes) ? w.acoes : []);
+const acoesResumo = (w, hojeISO) => { const l = acoesDe(w); const ok = l.filter((a) => a.status === "Concluída").length; const atras = l.filter((a) => a.status !== "Concluída" && a.prazo && a.prazo < hojeISO).length; return { total: l.length, ok, atras }; };
 const FUNIL_ORIGENS = ["Bordo", "TM Master", "Inspeção", "Failure Report", "DNV", "Main Deck"];
 const FUNIL_DECISOES = ["Porto", "Em Operação", "Parada Técnica", "Docagem", "Aguardando Material"];
 const FUNIL_DEC_LEGADO = { "Faz no porto": "Porto", "Precisa de parada": "Parada Técnica", "Só docagem": "Docagem", "Aguardando material": "Aguardando Material", "Descartar": "" };
@@ -5905,6 +5912,9 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
         "Port Call(s)": ex.map((e) => (e.pc ? portCallLabel(e.pc) : "")).filter(Boolean).join(" | "),
         "Início": ex.map((e) => dtf(e.ini)).filter(Boolean).join(" | "), "Fim": ex.map((e) => dtf(e.fim)).filter(Boolean).join(" | "),
         "% executado": ex.length ? ex.map((e) => `${Number(e.pct) || 0}%`).join(" | ") : "", "Confirmado em Serviços": ex.length ? (ex.every((e) => e.conf) ? "Sim" : "Não") : "",
+        ...Object.fromEntries(SPEC_CAMPOS.map(([k, l]) => ["Espec.: " + l, specDe(r.raw)[k] || ""])), "Espec.: Observações técnicas": specDe(r.raw).obs || "",
+        "Espec.: Anexos": (specDe(r.raw).anexos || []).map((x) => [x.nome, x.link].filter(Boolean).join(": ")).join(" | "),
+        "Ações do plano": acoesDe(r.raw).map((a) => `[${a.status}] ${a.txt}${a.resp ? " — " + a.resp : ""}${a.prazo ? " — até " + String(a.prazo).split("-").reverse().join("/") : ""}`).join(" | "),
       };
     });
     const wb = XLSX.utils.book_new();
@@ -6551,7 +6561,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     const campM = (lbl, val, k, tipo) => fld(lbl, <BufInput style={inp} type={tipo || "text"} value={val || ""} onChange={(e) => set(r, { [k]: e.target.value })} />, { flex: 1, minWidth: 120 });
     const lstA = aprovsDe(w); const setA = (nl) => set(r, { matAprovs: nl });
     return (
-      <div style={{ position: "fixed", right: 18, top: 86, bottom: 18, width: 440, zIndex: 60, background: "var(--panel, #fff)", border: "1px solid var(--border)", borderRadius: 12, boxShadow: "0 14px 40px rgba(20,30,60,.28)", display: "flex", flexDirection: "column" }}>
+      <div style={{ position: "fixed", right: 18, top: 86, bottom: 18, width: 580, zIndex: 60, background: "var(--panel, #fff)", border: "1px solid var(--border)", borderRadius: 12, boxShadow: "0 14px 40px rgba(20,30,60,.28)", display: "flex", flexDirection: "column" }}>
         <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--border)", display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start" }}>
           <div><div style={{ fontWeight: 800, fontSize: 14 }}>{r.nome}</div><div className="g-muted" style={{ fontSize: 11.5 }}>{etapaDe(r)} · {r.origem}{r.cats.length ? ` · ${r.cats.join(", ")}` : ""}</div>{r.info && <div className="g-muted" style={{ fontSize: 11, marginTop: 2 }}>{r.info}</div>}</div>
           <span className="g-btn ghost" onClick={() => setSel(null)} title="Fechar"><X size={15} /></span>
@@ -6564,7 +6574,46 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           </div>
           {fld("Categoria", <ChipsLista valores={r.cats} opcoes={FUNIL_CATEGORIAS} vazio onChange={(v) => set(r, { categoria: v })} />)}
           <div style={{ display: "flex", gap: 8 }}>{fld("Área / localização", <TextoAuto style={inp} value={r.area} onChange={(v) => set(r, { area: v })} />, { flex: 1 })}{fld("Empresa", <TextoAuto style={inp} value={r.empresa} onChange={(v) => set(r, { empresa: v })} />, { flex: 1 })}</div>
-          {fld("Plano de ação", <TextoAuto style={{ ...inp, borderColor: String(r.plano).trim() ? undefined : "var(--warn)" }} value={r.plano} onChange={(v) => set(r, { plano: v })} placeholder="o que será feito" />)}
+          {(() => {
+            const sp = specDe(w); const setSp = (k, v) => set(r, { spec: { ...sp, [k]: v } });
+            const anex = Array.isArray(sp.anexos) ? sp.anexos : [];
+            const ac = acoesDe(w); const setAc = (nl) => set(r, { acoes: nl }); const resumo = acoesResumo(w, todayISO());
+            const cab = (cor, titulo, sub, acao) => <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: cor, color: "#fff", padding: "9px 12px" }}><div><div style={{ fontWeight: 800, fontSize: 13, letterSpacing: ".3px" }}>{titulo}</div><div style={{ fontSize: 11, opacity: .88 }}>{sub}</div></div>{acao}</div>;
+            return <>
+              <div style={{ margin: "12px 0", border: "2px solid #1d4ed8", borderRadius: 12, overflow: "hidden", background: "#f5f9ff" }}>
+                {cab("#1d4ed8", "📋 ESPECIFICAÇÕES DO COMPONENTE", "Dados técnicos do equipamento para planejar e comprar material", null)}
+                <div style={{ padding: "10px 12px 4px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 10px" }}>
+                  {SPEC_CAMPOS.map(([k, l, c]) => <div key={k} style={{ gridColumn: c === 2 ? "span 2" : undefined }}>{fld(l, <BufInput style={inp} value={sp[k] || ""} onChange={(e) => setSp(k, e.target.value)} />)}</div>)}
+                  <div style={{ gridColumn: "span 2" }}>{fld("Especificações / observações técnicas", <textarea style={{ ...inp, minHeight: 70, resize: "vertical", fontFamily: "inherit" }} value={sp.obs || ""} onChange={(e) => setSp("obs", e.target.value)} placeholder="torques, folgas, fluido, kit de peças, observações…" />)}</div>
+                </div>
+                <div style={{ margin: "0 12px 12px", border: "1.5px dashed #93c5fd", borderRadius: 8, padding: "8px 10px", background: "#fff" }}>
+                  <div style={{ fontSize: 10.5, textTransform: "uppercase", color: "#64748b", marginBottom: 4 }}>📎 Anexos (nome + link do arquivo)</div>
+                  {anex.map((x, k) => <div key={k} style={{ display: "flex", gap: 4, marginBottom: 4, alignItems: "center" }}>
+                    <BufInput style={{ ...inp, flex: 1 }} value={x.nome || ""} placeholder="nome (ex.: Manual SNH660)" onChange={(e) => setSp("anexos", anex.map((y, q) => (q === k ? { ...y, nome: e.target.value } : y)))} />
+                    <BufInput style={{ ...inp, flex: 1.4 }} value={x.link || ""} placeholder="link / caminho (OneDrive, Drive, rede)" onChange={(e) => setSp("anexos", anex.map((y, q) => (q === k ? { ...y, link: e.target.value } : y)))} />
+                    {/^https?:\/\//i.test(x.link || "") && <a href={x.link} target="_blank" rel="noreferrer" title="Abrir" style={{ fontSize: 12 }}>abrir</a>}
+                    <span className="g-btn ghost" onClick={() => setSp("anexos", anex.filter((_, q) => q !== k))} title="Remover"><X size={13} /></span></div>)}
+                  <span className="g-btn g-keep" style={{ fontSize: 11, padding: "2px 8px", width: "fit-content" }} onClick={() => setSp("anexos", [...anex, { nome: "", link: "" }])}>+ Anexar arquivo (link)</span>
+                </div>
+              </div>
+              <div style={{ margin: "12px 0", border: "2px solid #047857", borderRadius: 12, overflow: "hidden", background: "#f3fbf7" }}>
+                {cab("#047857", "✅ PLANO DE AÇÃO", `O que fazer, quem faz e até quando · ${resumo.ok} de ${resumo.total} concluídas${resumo.atras ? ` · ${resumo.atras} atrasada(s)` : ""}`, <span className="g-btn g-keep" style={{ background: "#fff", color: "#047857", fontSize: 11, padding: "3px 10px" }} onClick={() => setAc([...ac, { id: uid("ACAO"), txt: "", resp: "", prazo: "", status: "Pendente" }])}>+ Adicionar ação</span>)}
+                <div style={{ padding: "10px 12px 12px" }}>
+                  {fld("Resumo do plano (texto geral)", <TextoAuto style={{ ...inp, borderColor: String(r.plano).trim() || ac.length ? undefined : "var(--warn)" }} value={r.plano} onChange={(v) => set(r, { plano: v })} placeholder="o que será feito" />)}
+                  {ac.length === 0 && <div className="g-muted" style={{ fontSize: 12 }}>Nenhuma ação ainda. Use “+ Adicionar ação” para detalhar passo a passo.</div>}
+                  {ac.map((a, k) => { const [bg, fg] = ACAO_COR[a.status] || ACAO_COR["Pendente"]; const atrasada = a.status !== "Concluída" && a.prazo && a.prazo < todayISO(); const up = (pt) => setAc(ac.map((y, q) => (q === k ? { ...y, ...pt } : y)));
+                    return <div key={a.id || k} style={{ display: "grid", gridTemplateColumns: "20px 1fr 120px 118px 108px 22px", gap: 4, alignItems: "center", borderTop: "1px solid var(--border)", padding: "5px 0" }}>
+                      <input type="checkbox" checked={a.status === "Concluída"} onChange={(e) => up({ status: e.target.checked ? "Concluída" : "Pendente" })} />
+                      <BufInput style={{ ...inp, textDecoration: a.status === "Concluída" ? "line-through" : undefined }} value={a.txt || ""} placeholder="ação" onChange={(e) => up({ txt: e.target.value })} />
+                      <BufInput style={inp} value={a.resp || ""} placeholder="responsável" onChange={(e) => up({ resp: e.target.value })} />
+                      <BufInput style={{ ...inp, borderColor: atrasada ? "#dc2626" : undefined, color: atrasada ? "#dc2626" : undefined }} type="date" value={a.prazo || ""} title={atrasada ? "Atrasada" : "Prazo"} onChange={(e) => up({ prazo: e.target.value })} />
+                      <select style={{ ...inp, background: bg, color: fg, fontWeight: 700 }} value={a.status || "Pendente"} onChange={(e) => up({ status: e.target.value })}>{ACAO_STATUS.map((o) => <option key={o}>{o}</option>)}</select>
+                      <span className="g-btn ghost" onClick={() => setAc(ac.filter((_, q) => q !== k))} title="Remover ação"><X size={13} /></span>
+                    </div>; })}
+                </div>
+              </div>
+            </>;
+          })()}
           <div style={{ borderTop: "1px solid var(--border)", margin: "10px 0 8px", paddingTop: 8, fontWeight: 700, fontSize: 12 }}>🔗 Vínculos <span className="g-muted" style={{ fontWeight: 400 }}>— mesmo trabalho em outra origem (TM Master, DNV, Main Deck…)</span></div>
           {membrosDe(r).filter((x) => x.key !== r.key).map((x) => <div key={x.key} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "#eef4ff", border: "1px solid var(--border)", borderRadius: 6, padding: "4px 8px", marginBottom: 4, fontSize: 12 }}><span style={{ cursor: "pointer" }} onClick={() => setSel(x.key)}><b>{x.nome}</b> · {x.origem} · {etapaDe(x)}</span><span className="g-btn ghost danger" title="Tirar este vínculo" onClick={() => desvincular(x)}>×</span></div>)}
           <select style={inp} value="" onChange={(e) => { const o = rows.find((x) => x.key === e.target.value); if (o) vincular([r, o]); }}>
@@ -6665,42 +6714,61 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       <button className="g-btn ghost g-keep" onClick={() => setMarc(new Set())}>Limpar seleção</button>
     </div>
   );
+  const [grupo, setGrupo] = useState("Área");
+  const [fechados, setFechados] = useState(() => new Set());
+  const chaveGrupo = (r) => (grupo === "Área" ? String(r.area || "").trim() || "Sem área" : grupo === "Origem" ? r.origem : grupo === "Etapa" ? etapaDe(r) : grupo === "Port Call" ? pcTxt(r) || "Sem Port Call" : "");
+  const gruposB = (() => { const m = new Map(); listaB.forEach((r) => { const k = chaveGrupo(r); (m.get(k) || m.set(k, []).get(k)).push(r); }); return [...m.entries()]; })();
   const tabelaB = (
     <div className="g-panel">
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
+        <span className="g-muted" style={{ fontSize: 12 }}>Agrupar por:</span>
+        {["Área", "Origem", "Etapa", "Port Call", "Nenhum"].map((o) => <span key={o} className={"g-btn g-keep" + (grupo === o ? " primary" : "")} style={{ padding: "3px 10px", fontSize: 12 }} onClick={() => { setGrupo(o); setFechados(new Set()); }}>{o}</span>)}
+        {grupo !== "Nenhum" && <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}><span className="g-btn g-keep" style={{ padding: "3px 10px", fontSize: 12 }} onClick={() => setFechados(new Set())}>Abrir todos</span><span className="g-btn g-keep" style={{ padding: "3px 10px", fontSize: 12 }} onClick={() => setFechados(new Set(gruposB.map(([k]) => k)))}>Fechar todos</span></span>}
+      </div>
       <div className="g-table-wrap" style={{ maxHeight: 640, overflow: "auto" }}>
         <table className="g-table tbl-modern">
           <thead><tr>
             <th style={{ width: 28 }}><input type="checkbox" checked={todosMarc} onChange={alternarTodos} title="Selecionar todos os itens listados" /></th>
-            <SortTh sortKey="nome" sort={ord} setSort={setOrd} style={{ minWidth: 260 }}>Manutenção</SortTh>
-            <SortTh sortKey="etapa" sort={ord} setSort={setOrd}>Etapa</SortTh>
-            <SortTh sortKey="origem" sort={ord} setSort={setOrd}>Origem</SortTh>
+            <SortTh sortKey="nome" sort={ord} setSort={setOrd} style={{ minWidth: 300 }}>Manutenção</SortTh>
+            {grupo !== "Etapa" && <SortTh sortKey="etapa" sort={ord} setSort={setOrd}>Etapa</SortTh>}
+            {grupo !== "Origem" && <SortTh sortKey="origem" sort={ord} setSort={setOrd}>Origem</SortTh>}
             <SortTh sortKey="crit" sort={ord} setSort={setOrd}>Impacto</SortTh>
-            <SortTh sortKey="cat" sort={ord} setSort={setOrd}>Categoria</SortTh>
-            <SortTh sortKey="area" sort={ord} setSort={setOrd}>Área</SortTh>
-            <SortTh sortKey="mat" sort={ord} setSort={setOrd}>Material</SortTh>
-            <SortTh sortKey="dec" sort={ord} setSort={setOrd}>Decisão</SortTh>
-            <SortTh sortKey="pc" sort={ord} setSort={setOrd}>Port Call</SortTh>
+            {grupo !== "Área" && <SortTh sortKey="area" sort={ord} setSort={setOrd}>Área</SortTh>}
+            {grupo !== "Port Call" && <SortTh sortKey="pc" sort={ord} setSort={setOrd}>Port Call</SortTh>}
+            <th>Detalhes</th>
             <SortTh sortKey="status" sort={ord} setSort={setOrd}>Status</SortTh>
           </tr></thead>
           <tbody>
-            {listaB.length === 0 && <tr><td colSpan={11} className="g-muted" style={{ textAlign: "center", padding: 18 }}>Nenhum item neste filtro.</td></tr>}
-            {listaB.map((r) => {
-              const [bg, fg] = ETAPA_COR[etapaDe(r)] || ETAPA_COR["Para analisar"]; const aberto = selR && selR.key === r.key;
-              return (
-                <tr key={r.key} className="g-row tbl-row" onClick={() => setSel(r.key)} style={{ cursor: "pointer", background: aberto ? "rgba(59,130,246,.10)" : undefined }}>
-                  <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={marc.has(r.key)} onChange={() => alternar(r.key)} /></td>
+            {listaB.length === 0 && <tr><td colSpan={9} className="g-muted" style={{ textAlign: "center", padding: 18 }}>Nenhum item neste filtro.</td></tr>}
+            {gruposB.map(([gk, itens]) => {
+              const fech = grupo !== "Nenhum" && fechados.has(gk); const crit = itens.filter((x) => x.impacto === "Crítico").length; const todosG = itens.every((x) => marc.has(x.key));
+              return [
+                grupo !== "Nenhum" && <tr key={"g:" + gk} onClick={() => setFechados((p) => { const n = new Set(p); n.has(gk) ? n.delete(gk) : n.add(gk); return n; })} style={{ cursor: "pointer", background: "#dbe4f5" }}>
+                  <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={todosG} title="Selecionar o grupo" onChange={() => setMarc((p) => { const n = new Set(p); itens.forEach((x) => (todosG ? n.delete(x.key) : n.add(x.key))); return n; })} /></td>
+                  <td colSpan={8} style={{ fontWeight: 700 }}>{fech ? "▸" : "▾"} {gk} <span className="g-muted" style={{ fontWeight: 400 }}>· {itens.length} {itens.length === 1 ? "item" : "itens"}{crit ? ` · ${crit} crítico(s)` : ""}</span></td>
+                </tr>,
+                ...(fech ? [] : itens.map((r) => {
+                  const [bg, fg] = ETAPA_COR[etapaDe(r)] || ETAPA_COR["Para analisar"]; const aberto = selR && selR.key === r.key; const q = acoesResumo(r.raw, todayISO());
+                  return (
+                    <tr key={r.key} className="g-row tbl-row" onClick={() => setSel(r.key)} style={{ cursor: "pointer", background: aberto ? "rgba(59,130,246,.10)" : undefined }}>
+                      <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={marc.has(r.key)} onChange={() => alternar(r.key)} /></td>
                   <td style={{ whiteSpace: "normal" }}><b>{r.nome}</b>{(r.raw || {}).vinculo && <span title={`Vinculado a: ${membrosDe(r).filter((x) => x.key !== r.key).map((x) => `${x.nome} (${x.origem})`).join("; ")}`} style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 700, padding: "1px 7px", borderRadius: 10, background: "#e0ecff", color: "#1d4ed8" }}>🔗 {membrosDe(r).length}</span>}{r.info && <div className="g-muted" style={{ fontSize: 10.5 }}>{r.info}</div>}</td>
-                  <td><span style={{ fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 10, background: bg, color: fg, whiteSpace: "nowrap" }}>{etapaDe(r)}</span></td>
-                  <td style={{ whiteSpace: "normal" }}>{[...new Set([r.origem, ...membrosDe(r).map((x) => x.origem)])].map((o) => <span key={o} style={{ display: "inline-block", margin: "1px 3px 1px 0", fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: ORIG_COR[o] || "#64748b", color: "#fff", whiteSpace: "nowrap" }}>{o}</span>)}</td>
-                  <td>{r.impacto && r.impacto !== "—" ? <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: IMP_COR[r.impacto] || "#64748b", color: "#fff" }}>{r.impacto}</span> : <span className="g-muted">—</span>}</td>
-                  <td style={{ whiteSpace: "normal" }}>{r.cats.length ? r.cats.join(", ") : <span style={{ color: "var(--warn)" }}>definir</span>}</td>
-                  <td style={{ whiteSpace: "normal" }}>{r.area || <span className="g-muted">—</span>}</td>
-                  <td>{r.material ? <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#fff3d6", color: "#9a6200" }}>Sim</span> : <span className="g-muted">Não</span>}</td>
-                  <td style={{ whiteSpace: "normal" }}>{r.decs.length ? r.decs.join(" · ") : <span className="g-muted">— escolher —</span>}</td>
-                  <td style={{ whiteSpace: "normal" }}>{pcTxt(r) || <span className="g-muted">—</span>}</td>
-                  <td>{r.status}</td>
-                </tr>
-              );
+                      {grupo !== "Etapa" && <td><span style={{ fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 10, background: bg, color: fg, whiteSpace: "nowrap" }}>{etapaDe(r)}</span></td>}
+                      {grupo !== "Origem" && <td style={{ whiteSpace: "normal" }}>{[...new Set([r.origem, ...membrosDe(r).map((x) => x.origem)])].map((o) => <span key={o} style={{ display: "inline-block", margin: "1px 3px 1px 0", fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: ORIG_COR[o] || "#64748b", color: "#fff", whiteSpace: "nowrap" }}>{o}</span>)}</td>}
+                      <td>{r.impacto && r.impacto !== "—" ? <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: IMP_COR[r.impacto] || "#64748b", color: "#fff" }}>{r.impacto}</span> : <span className="g-muted">—</span>}</td>
+                      {grupo !== "Área" && <td style={{ whiteSpace: "normal" }}>{r.area || <span className="g-muted">—</span>}</td>}
+                      {grupo !== "Port Call" && <td style={{ whiteSpace: "normal" }}>{pcTxt(r) || <span className="g-muted">—</span>}</td>}
+                      <td style={{ whiteSpace: "nowrap" }}>
+                        {r.material && <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#fff3d6", color: "#9a6200", marginRight: 4 }}>Material</span>}
+                        {temSpec(r.raw) && <span title="Tem especificações do componente" style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#dbeafe", color: "#1d4ed8", marginRight: 4 }}>📋 Ficha</span>}
+                        {q.total > 0 && <span title={q.atras ? `${q.atras} ação(ões) atrasada(s)` : "Plano de ação"} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: q.atras ? "#fee2e2" : q.ok === q.total ? "#d1fae5" : "#fef3c7", color: q.atras ? "#b91c1c" : q.ok === q.total ? "#047857" : "#b45309" }}>✅ {q.ok}/{q.total}{q.atras ? " ⚠" : ""}</span>}
+                        {!r.material && !temSpec(r.raw) && !q.total && <span className="g-muted">—</span>}
+                      </td>
+                      <td>{r.status}</td>
+                    </tr>
+                  );
+                })),
+              ];
             })}
           </tbody>
         </table>
