@@ -5812,6 +5812,10 @@ const pctAcumDe = (it) => execsDe(it).reduce((t, e) => t + (Number(e.pct) || 0),
 const mesLabelPt = (ym) => { const [y, m] = String(ym).split("-"); const n = ["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"][Number(m) - 1] || ym; return `${n.charAt(0).toUpperCase()}${n.slice(1)} de ${y}`; };
 const FUNIL_CATEGORIAS = ["Corretiva", "Preventiva", "DNV", "Operação", "Parada Técnica", "Docagem", "Outros"];
 const catsDe = (v, docagem) => (Array.isArray(v) ? v : v ? [v] : docagem ? ["Docagem"] : []);
+const FRENTE_DOC = ["DNV", "Main Deck"];
+const frenteDeOrigem = (o) => (FRENTE_DOC.includes(o) ? "Docagem" : "Operação");
+const STOP_SIM = new Set(["de", "da", "do", "das", "dos", "e", "para", "com", "em", "no", "na", "nos", "nas", "a", "o", "as", "os", "por", "sistema", "item", "geral", "uma", "um", "ao", "dos"]);
+const tokensSim = (t) => [...new Set(String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w.length >= 3 && !STOP_SIM.has(w)))];
 const SPEC_CAMPOS = [["componente", "Componente / Equipamento", 2], ["tag", "TAG / Nº do equipamento", 1], ["fabricante", "Fabricante", 1], ["modelo", "Modelo", 1], ["serie", "Nº de série", 1], ["pn", "Part number", 1], ["capacidade", "Capacidade / Vazão", 1], ["pressao", "Pressão / Rotação", 1], ["potencia", "Potência", 1], ["peso", "Peso / Dimensões", 1], ["horas", "Horas de operação", 1]];
 const ACAO_STATUS = ["Pendente", "Em andamento", "Concluída"];
 const ACAO_COR = { "Pendente": ["#e5e7eb", "#475569"], "Em andamento": ["#fef3c7", "#b45309"], "Concluída": ["#d1fae5", "#047857"] };
@@ -5884,7 +5888,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   const norm = (v) => String(v || "").toLowerCase();
 
   /* ---------- filtros comuns ---------- */
-  const [f, setF] = useState({ busca: "", origens: [], dec: "Todas", area: "", sit: "Em aberto", cats: [], areas: [], mats: [] });
+  const [f, setF] = useState({ busca: "", origens: [], dec: "Todas", area: "", sit: "Em aberto", cats: [], areas: [], mats: [], frentes: [] });
     const sitOk = (r) => f.sit === "Todos" || (f.sit === "Concluídos" ? r.status === "Concluído" : f.sit === "Cancelados" ? r.status === "Cancelado" : funilAberto(r));
   const ordO = (o) => { const i = FUNIL_ORIGENS.indexOf(o); return i < 0 ? 99 : i; };
   const lista = rows.filter((r) => sitOk(r) && (!f.origens.length || f.origens.includes(r.origem)) && (!f.cats.length || r.cats.some((c) => f.cats.includes(c)) || (f.cats.includes("Sem categoria") && !r.cats.length)) && (!f.areas.length || f.areas.includes(String(r.area || "").trim() || "Sem área")) && (!f.mats.length || f.mats.includes(r.material ? "Sim" : "Não")) && (f.dec === "Todas" || (f.dec === "Sem decisão" ? !r.decs.length : r.decs.includes(f.dec))) && (!f.busca || norm(`${r.nome} ${r.area} ${r.empresa} ${r.plano}`).includes(norm(f.busca))));
@@ -5933,6 +5937,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       <div className="g-field"><label>Situação</label><select value={f.sit} onChange={(e) => setF((p) => ({ ...p, sit: e.target.value }))}>{["Em aberto", "Concluídos", "Cancelados", "Todos"].map((o) => <option key={o}>{o}</option>)}</select></div>
       <div className="g-field"><label>Origem</label><MultiSelectStatus options={FUNIL_ORIGENS} selected={f.origens} onChange={(v) => setF((p) => ({ ...p, origens: v }))} /></div>
       <div className="g-field"><label>Categoria</label><MultiSelectStatus options={[...FUNIL_CATEGORIAS, "Sem categoria"]} selected={f.cats} onChange={(v) => setF((p) => ({ ...p, cats: v }))} /></div>
+      <div className="g-field"><label>Frente</label><MultiSelectStatus options={["Operação", "Docagem"]} selected={f.frentes || []} onChange={(v) => setF((p) => ({ ...p, frentes: v }))} /></div>
       <div className="g-field"><label>Área / localização</label><MultiSelectStatus options={[...new Set(rows.map((r) => String(r.area || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt")).concat("Sem área")} selected={f.areas} onChange={(v) => setF((p) => ({ ...p, areas: v }))} /></div>
       <div className="g-field"><label>Material?</label><MultiSelectStatus options={["Sim", "Não"]} selected={f.mats} onChange={(v) => setF((p) => ({ ...p, mats: v }))} /></div>
       {comDec && <div className="g-field"><label>Decisão</label><select value={f.dec} onChange={(e) => setF((p) => ({ ...p, dec: e.target.value }))}>{["Todas", "Sem decisão", ...FUNIL_DECISOES].map((o) => <option key={o}>{o}</option>)}</select></div>}
@@ -6259,6 +6264,11 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   /* ================= ETAPA 3 — CRONOGRAMA (vários Port Calls por item, % executado, Gantt) ================= */
   const p2 = (n) => String(n).padStart(2, "0");
   const toLocalStr = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+  /* itens com o mesmo Vínculo são o mesmo trabalho: no Port Call / Cronograma entram como UM só (a programação fica no item principal) */
+  const membrosG = (r) => { const v = (r.raw || {}).vinculo; return v ? rows.filter((x) => (x.raw || {}).vinculo === v) : [r]; };
+  const principalG = (r) => { const m = membrosG(r); if (m.length < 2) return r; return m.find((x) => x.execs.length) || m.find((x) => frenteDeOrigem(x.origem) === "Operação") || m[0]; };
+  const secundarioG = (r) => principalG(r).key !== r.key;
+  const origensG = (r) => [...new Set([r.origem, ...membrosG(r).map((x) => x.origem)])];
   const setExecs = (r, fn) => (r.src === "M" ? setPlanningItems : setDocagemItems)((arr) => arr.map((x) => (x.id === r.id ? { ...x, execucoes: fn(execsDe(x)) } : x)));
   const patchExec = (r, id, patch) => setExecs(r, (list) => list.map((e) => (e.id === id ? { ...e, ...patch } : e)));
   const [dest, setDest] = useState("");
@@ -6278,11 +6288,12 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   const pcsComExec = [...new Set(flat.map((x) => x.e.pc))].sort().filter((d) => (mostrarPassados || new Date(`${d}T${portCallMeta?.[d]?.startTime || "00:00"}:00`).getTime() + (portCallMeta?.[d]?.duration || 24) * 3600000 >= Date.now()) && (visMes === "Todos" || d.slice(0, 7) === visMes));
   const toggleDec = (d) => setDecSel((a) => (a.includes(d) ? a.filter((x) => x !== d) : [...a, d]));
   const _bq = buscaCand.trim().toLowerCase();
-  const candid = abertos.filter((r) => temDec(r, decSel)).filter((r) => !_bq || [r.nome, r.origem, r.area, r.empresa, r.local, r.obs].some((v) => String(v || "").toLowerCase().includes(_bq)));
+  const candid = abertos.filter((r) => !secundarioG(r)).filter((r) => temDec(r, decSel)).filter((r) => !_bq || [r.nome, r.origem, r.area, r.empresa, r.local, r.obs].some((v) => String(v || "").toLowerCase().includes(_bq)));
   const candidVis = lTodos ? candid : candid.slice(0, 8);
   const acumDe = (r) => r.execs.reduce((t, e) => t + (Number(e.pct) || 0), 0);
 
-  const addExec = (r, pcDia) => {
+  const addExec = (r0, pcDia) => {
+    const r = principalG(r0);
     if (!pcDia || r.execs.some((e) => e.pc === pcDia)) return;
     const doDia = flat.filter((x) => x.e.pc === pcDia);
     const ordem = Math.max(0, ...doDia.map((x) => Number(x.e.ordem) || 0)) + 1;
@@ -6381,7 +6392,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
                 return (
                   <tr className="g-row tbl-row" key={e.id} style={{ "--c": corExec(e) }}>
                     <td style={{ whiteSpace: "nowrap" }}><span className="g-btn ghost" title="Subir" onClick={() => moverExec(itens, i, -1)}>▲</span><span className="g-btn ghost" title="Descer" onClick={() => moverExec(itens, i, 1)}>▼</span></td>
-                    <td><b>{i + 1}. {r.nome}</b><div className="g-muted" style={{ fontSize: 11 }}>{r.origem} · {r.area || "—"}{r.execs.length > 1 ? ` · ${r.execs.length} Port Calls` : ""}{r.decs.map((d) => <span key={d}> · <b style={{ color: FUNIL_DEC_COR[d] }}>{d}</b></span>)}</div></td>
+                    <td><b>{i + 1}. {r.nome}</b><div className="g-muted" style={{ fontSize: 11 }}>{origensG(r).join(" + ")} · {r.area || "—"}{r.execs.length > 1 ? ` · ${r.execs.length} Port Calls` : ""}{r.decs.map((d) => <span key={d}> · <b style={{ color: FUNIL_DEC_COR[d] }}>{d}</b></span>)}</div></td>
                     <td><input style={inp} value={r.empresa} onChange={(ev) => set(r, { empresa: ev.target.value })} /></td>
                     <td><BufInput style={inp} type="datetime-local" value={e.ini || ""} onChange={(ev) => patchExec(r, e.id, { ini: ev.target.value })} /></td>
                     <td><BufInput style={{ ...inp, borderColor: fora || invalido ? "var(--crit)" : undefined }} type="datetime-local" value={e.fim || ""} onChange={(ev) => patchExec(r, e.id, { fim: ev.target.value })} />{fora && <div style={{ color: "var(--crit)", fontSize: 10.5 }}>passa da janela do Port Call</div>}{invalido && <div style={{ color: "var(--crit)", fontSize: 10.5 }}>fim antes do início</div>}</td>
@@ -6533,18 +6544,19 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     if (resto.length === 1) set(resto[0], { vinculo: "" });
   };
   const setStatusG = (r, st) => membrosDe(r).forEach((x) => set(x, st === "Concluído" ? { status: st, baixaEm: todayISO() } : { status: st }));
-  const etapaDe = (r) => (r.status === "Concluído" ? "Concluído" : r.status === "Cancelado" ? "Cancelado" : r.execs.length ? "Programado" : r.decs.length ? "Para programar" : "Para analisar");
+  const etapaDe = (r) => (r.status === "Concluído" ? "Concluído" : r.status === "Cancelado" ? "Cancelado" : principalG(r).execs.length ? "Programado" : (r.decs.length || principalG(r).decs.length) ? "Para programar" : "Para analisar");
   const ETAPA_COR = { "Para analisar": ["#fee9c9", "#9a6200"], "Para programar": ["#e4dcfa", "#5b21b6"], "Programado": ["#d6f1e0", "#166534"], "Concluído": ["#e2e8f0", "#475569"], "Cancelado": ["#f1f5f9", "#94a3b8"] };
   const ORIG_COR = { "Bordo": "#2563eb", "TM Master": "#0d9488", "Inspeção": "#0891b2", "Failure Report": "#d97706", "DNV": "#7c3aed", "Main Deck": "#475569" };
-  const baseB = rows.filter((r) => (!f.busca || [r.nome, r.area, r.empresa, r.origem, r.plano, r.info].some((v) => norm(v).includes(norm(f.busca)))) && (!f.origens.length || f.origens.includes(r.origem)) && (!f.cats.length || r.cats.some((c) => f.cats.includes(c)) || (f.cats.includes("Sem categoria") && !r.cats.length)) && (!f.areas.length || f.areas.includes(String(r.area || "").trim() || "Sem área")) && (!f.mats.length || f.mats.includes(r.material ? "Sim" : "Não")));
+  const baseB = rows.filter((r) => (!(f.frentes || []).length || f.frentes.includes(frenteDeOrigem(r.origem))) && (!f.busca || [r.nome, r.area, r.empresa, r.origem, r.plano, r.info].some((v) => norm(v).includes(norm(f.busca)))) && (!f.origens.length || f.origens.includes(r.origem)) && (!f.cats.length || r.cats.some((c) => f.cats.includes(c)) || (f.cats.includes("Sem categoria") && !r.cats.length)) && (!f.areas.length || f.areas.includes(String(r.area || "").trim() || "Sem área")) && (!f.mats.length || f.mats.includes(r.material ? "Sim" : "Não")));
   const abertosB = baseB.filter(funilAberto);
   const cnt = { analisar: abertosB.filter((r) => etapaDe(r) === "Para analisar").length, programar: abertosB.filter((r) => etapaDe(r) === "Para programar").length, programados: abertosB.filter((r) => etapaDe(r) === "Programado").length, docagem: abertosB.filter((r) => r.cats.includes("Docagem")).length, concluidos: baseB.filter((r) => !funilAberto(r)).length, todos: abertosB.length };
   const funilEf = soDoc ? "docagem" : funil;
   const listaB0 = funilEf === "analisar" ? abertosB.filter((r) => etapaDe(r) === "Para analisar") : funilEf === "programar" ? abertosB.filter((r) => etapaDe(r) === "Para programar") : funilEf === "programados" ? abertosB.filter((r) => etapaDe(r) === "Programado") : funilEf === "docagem" ? abertosB.filter((r) => r.cats.includes("Docagem")) : funilEf === "concluidos" ? baseB.filter((r) => !funilAberto(r)) : abertosB;
-  const pcTxt = (r) => (r.execs.length ? r.execs.map((e) => (e.pc ? portCallLabel(e.pc) : "")).filter(Boolean).join(" + ") : "");
+  const pcTxt = (r0) => { const r = principalG(r0); return r.execs.length ? r.execs.map((e) => (e.pc ? portCallLabel(e.pc) : "")).filter(Boolean).join(" + ") : ""; };
   const valOrd = { nome: (r) => r.nome, etapa: (r) => etapaDe(r), origem: (r) => r.origem, cat: (r) => r.cats.join(" "), area: (r) => r.area || "", crit: (r) => String(IMPACT_LEVELS.indexOf(r.impacto) + 1), mat: (r) => (r.material ? "Sim" : "Não"), dec: (r) => r.decs.join(" "), pc: (r) => r.execs.map((e) => e.pc).filter(Boolean).sort()[0] || "9999", status: (r) => r.status || "" };
   const listaB = [...listaB0].sort((a, b) => (ord.key ? String(valOrd[ord.key](a)).localeCompare(String(valOrd[ord.key](b)), "pt", { numeric: true }) * ord.dir : ordO(a.origem) - ordO(b.origem)));
-  const addExecTodos = (r, pcDia) => {
+  const addExecTodos = (r0, pcDia) => {
+    const r = principalG(r0);
     if (!pcDia || r.execs.some((e) => e.pc === pcDia)) return;
     const doDia = flatTodos.filter((x) => x.e.pc === pcDia);
     const ordem = Math.max(0, ...doDia.map((x) => Number(x.e.ordem) || 0)) + 1;
@@ -6628,7 +6640,8 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           : <input style={inp} type="number" min="0" step="0.5" value={r.duracaoH} onChange={(e) => set(r, { duracaoH: e.target.value })} />
           ), { width: 130 })}{fld("Análise / observação", <input style={inp} value={r.analise} onChange={(e) => set(r, { analise: e.target.value })} />, { flex: 1 })}</div>
           <div style={{ borderTop: "1px solid var(--border)", margin: "10px 0 8px", paddingTop: 8, fontWeight: 700, fontSize: 12 }}>Programação (Port Call)</div>
-          {r.execs.map((e) => <div key={e.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "rgba(34,197,94,.08)", border: "1px solid var(--border)", borderRadius: 6, padding: "4px 8px", marginBottom: 4, fontSize: 12 }}><span>📅 <b>{e.pc ? portCallLabel(e.pc) : "—"}</b>{e.conf ? " · em Serviços" : ""} · {Number(e.pct) || 0}%</span>{r.src !== "V" && <span className="g-btn ghost danger" title="Tirar do Port Call" onClick={() => tirarExec(r, e)}>×</span>}</div>)}
+          {secundarioG(r) && <div className="g-muted" style={{ fontSize: 11.5, marginBottom: 4 }}>🔗 Programado junto com <b>{principalG(r).nome}</b> ({principalG(r).origem}) — é o mesmo trabalho, entra uma vez só no Port Call.</div>}
+          {principalG(r).execs.map((e) => <div key={e.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "rgba(34,197,94,.08)", border: "1px solid var(--border)", borderRadius: 6, padding: "4px 8px", marginBottom: 4, fontSize: 12 }}><span>📅 <b>{e.pc ? portCallLabel(e.pc) : "—"}</b>{e.conf ? " · em Serviços" : ""} · {Number(e.pct) || 0}%</span>{principalG(r).src !== "V" && <span className="g-btn ghost danger" title="Tirar do Port Call" onClick={() => tirarExec(principalG(r), e)}>×</span>}</div>)}
           <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
             <select style={inp} value={pcNovo || destPc} onChange={(e) => setPcNovo(e.target.value)}><option value="">— escolher Port Call —</option>{pcsTodos.map((d) => <option key={d} value={d}>{portCallLabel(d)}</option>)}</select>
             <button className="g-btn primary g-keep" onClick={() => { addExecTodos(r, pcNovo || destPc); setPcNovo(""); }}>Programar</button>
@@ -6714,15 +6727,15 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       <button className="g-btn ghost g-keep" onClick={() => setMarc(new Set())}>Limpar seleção</button>
     </div>
   );
-  const [grupo, setGrupo] = useState("Área");
+  const [grupo, setGrupo] = useState("Frente");
   const [fechados, setFechados] = useState(() => new Set());
-  const chaveGrupo = (r) => (grupo === "Área" ? String(r.area || "").trim() || "Sem área" : grupo === "Origem" ? r.origem : grupo === "Etapa" ? etapaDe(r) : grupo === "Port Call" ? pcTxt(r) || "Sem Port Call" : "");
+  const chaveGrupo = (r) => (grupo === "Frente" ? (frenteDeOrigem(r.origem) === "Docagem" ? "🚢 Docagem (DNV · Main Deck)" : "⚙️ Operação (Bordo · TM Master · Failure Report)") : grupo === "Área" ? String(r.area || "").trim() || "Sem área" : grupo === "Origem" ? r.origem : grupo === "Etapa" ? etapaDe(r) : grupo === "Port Call" ? pcTxt(r) || "Sem Port Call" : "");
   const gruposB = (() => { const m = new Map(); listaB.forEach((r) => { const k = chaveGrupo(r); (m.get(k) || m.set(k, []).get(k)).push(r); }); return [...m.entries()]; })();
   const tabelaB = (
     <div className="g-panel">
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
         <span className="g-muted" style={{ fontSize: 12 }}>Agrupar por:</span>
-        {["Área", "Origem", "Etapa", "Port Call", "Nenhum"].map((o) => <span key={o} className={"g-btn g-keep" + (grupo === o ? " primary" : "")} style={{ padding: "3px 10px", fontSize: 12 }} onClick={() => { setGrupo(o); setFechados(new Set()); }}>{o}</span>)}
+        {["Frente", "Área", "Origem", "Etapa", "Port Call", "Nenhum"].map((o) => <span key={o} className={"g-btn g-keep" + (grupo === o ? " primary" : "")} style={{ padding: "3px 10px", fontSize: 12 }} onClick={() => { setGrupo(o); setFechados(new Set()); }}>{o}</span>)}
         {grupo !== "Nenhum" && <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}><span className="g-btn g-keep" style={{ padding: "3px 10px", fontSize: 12 }} onClick={() => setFechados(new Set())}>Abrir todos</span><span className="g-btn g-keep" style={{ padding: "3px 10px", fontSize: 12 }} onClick={() => setFechados(new Set(gruposB.map(([k]) => k)))}>Fechar todos</span></span>}
       </div>
       <div className="g-table-wrap" style={{ maxHeight: 640, overflow: "auto" }}>
@@ -6775,6 +6788,61 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       </div>
     </div>
   );
+  const [sug, setSug] = useState(null);
+  const abrirSugestoes = () => {
+    const ab = rows.filter(funilAberto).map((r) => ({ r, t: tokensSim(r.nome) }));
+    const op = ab.filter((x) => frenteDeOrigem(x.r.origem) === "Operação"), dc = ab.filter((x) => frenteDeOrigem(x.r.origem) === "Docagem");
+    const out = [];
+    op.forEach((a) => {
+      if (a.t.length < 2) return;
+      const cand = [];
+      dc.forEach((b) => {
+        if ((a.r.raw || {}).vinculo && (a.r.raw || {}).vinculo === (b.r.raw || {}).vinculo) return;
+        if (b.t.length < 2) return;
+        const sa = new Set(a.t); const inter = b.t.filter((w) => sa.has(w)).length;
+        if (inter < 2) return;
+        const sc = Math.max(inter / Math.min(a.t.length, b.t.length) * 0.7 + inter / new Set([...a.t, ...b.t]).size * 0.3, 0);
+        if (sc >= 0.5) cand.push({ a: a.r, b: b.r, sc });
+      });
+      cand.sort((x, y) => y.sc - x.sc).slice(0, 3).forEach((c) => out.push({ ...c, ok: c.sc >= 0.75 }));
+    });
+    out.sort((x, y) => y.sc - x.sc);
+    setSug(out);
+  };
+  const aplicarSugestoes = () => {
+    const esc = sug.filter((x) => x.ok); if (!esc.length) { setSug(null); return; }
+    const pai = new Map(); const raiz = (k) => { while (pai.get(k) !== k) { pai.set(k, pai.get(pai.get(k))); k = pai.get(k); } return k; };
+    const add = (k) => { if (!pai.has(k)) pai.set(k, k); };
+    const uniao = (x, y) => { add(x); add(y); pai.set(raiz(x), raiz(y)); };
+    esc.forEach((x) => { uniao(x.a.key, x.b.key); });
+    /* mantém os grupos que já existem */
+    const porVinc = new Map(); rows.forEach((r) => { const v = (r.raw || {}).vinculo; if (v && pai.has(r.key)) { if (porVinc.has(v)) uniao(porVinc.get(v), r.key); else porVinc.set(v, r.key); } });
+    const comp = new Map(); pai.forEach((_, k) => { const g = raiz(k); (comp.get(g) || comp.set(g, []).get(g)).push(k); });
+    comp.forEach((keys) => {
+      const membros = rows.filter((r) => keys.includes(r.key) || ((r.raw || {}).vinculo && rows.some((q) => keys.includes(q.key) && (q.raw || {}).vinculo === (r.raw || {}).vinculo)));
+      const gid = membros.map((r) => (r.raw || {}).vinculo).find(Boolean) || uid("LK");
+      membros.forEach((r) => set(r, { vinculo: gid }));
+    });
+    setSug(null);
+  };
+  const modalSug = sug && (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,.45)", zIndex: 80, display: "flex", alignItems: "center", justifyContent: "center" }} onClick={() => setSug(null)}>
+      <div className="g-panel" style={{ width: 980, maxHeight: "86vh", overflow: "auto", margin: 0 }} onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}><b style={{ fontSize: 15 }}>🔗 Sugestão de vínculos · Operação × Docagem</b><span className="g-btn ghost" onClick={() => setSug(null)}><X size={15} /></span></div>
+        <div className="g-muted" style={{ fontSize: 12, marginBottom: 8 }}>Comparei o nome dos itens em aberto de <b>Operação</b> (Bordo, TM Master, Failure Report) com os de <b>Docagem</b> (DNV, Main Deck). Os pares abaixo parecem ser o mesmo trabalho. Marque os corretos e vincule: no Port Call e no Cronograma eles passam a entrar como um item só.</div>
+        {sug.length === 0 ? <div className="g-muted" style={{ padding: 16, textAlign: "center" }}>Nenhum par parecido encontrado.</div> : <>
+          <div style={{ display: "flex", gap: 8, marginBottom: 8 }}><span className="g-btn g-keep" onClick={() => setSug(sug.map((x) => ({ ...x, ok: true })))}>Marcar todos</span><span className="g-btn g-keep" onClick={() => setSug(sug.map((x) => ({ ...x, ok: false })))}>Desmarcar todos</span><span className="g-muted" style={{ marginLeft: "auto", alignSelf: "center" }}>{sug.filter((x) => x.ok).length} de {sug.length} marcados</span></div>
+          <table className="g-table"><thead><tr><th style={{ width: 28 }}></th><th>Operação</th><th>Docagem</th><th style={{ width: 70 }}>Parecido</th></tr></thead><tbody>
+            {sug.map((x, i) => <tr key={x.a.key + x.b.key}>
+              <td><input type="checkbox" checked={x.ok} onChange={() => setSug(sug.map((y, q) => (q === i ? { ...y, ok: !y.ok } : y)))} /></td>
+              <td style={{ whiteSpace: "normal" }}><span style={{ fontSize: 10.5, fontWeight: 700, padding: "1px 7px", borderRadius: 10, background: ORIG_COR[x.a.origem] || "#64748b", color: "#fff", marginRight: 6 }}>{x.a.origem}</span>{x.a.nome}</td>
+              <td style={{ whiteSpace: "normal" }}><span style={{ fontSize: 10.5, fontWeight: 700, padding: "1px 7px", borderRadius: 10, background: ORIG_COR[x.b.origem] || "#64748b", color: "#fff", marginRight: 6 }}>{x.b.origem}</span>{x.b.nome}</td>
+              <td><b>{Math.round(x.sc * 100)}%</b></td></tr>)}
+          </tbody></table></>}
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 10 }}><span className="g-btn g-keep" onClick={() => setSug(null)}>Cancelar</span>{sug.length > 0 && <button className="g-btn primary g-keep" onClick={aplicarSugestoes}>Vincular os marcados</button>}</div>
+      </div>
+    </div>
+  );
   const FUN = [["analisar", "Para analisar", "sem decisão"], ["programar", "Para programar", "decidido, sem Port Call"], ["programados", "Programados", "com Port Call"], ["docagem", "Docagem", "categoria Docagem"], ["concluidos", "Concluídos", "e cancelados"], ["todos", "Todos em aberto", "visão geral"]];
   const funilBar = !soDoc && (
     <div style={{ display: "flex", marginBottom: 12, flexWrap: "wrap" }}>
@@ -6791,10 +6859,12 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       <div className="g-field"><label>Buscar</label><input type="text" value={f.busca} onChange={(e) => setF((p) => ({ ...p, busca: e.target.value }))} placeholder="nome, área, empresa…" /></div>
       <div className="g-field"><label>Origem</label><MultiSelectStatus options={FUNIL_ORIGENS} selected={f.origens} onChange={(v) => setF((p) => ({ ...p, origens: v }))} /></div>
       <div className="g-field"><label>Categoria</label><MultiSelectStatus options={[...FUNIL_CATEGORIAS, "Sem categoria"]} selected={f.cats} onChange={(v) => setF((p) => ({ ...p, cats: v }))} /></div>
+      <div className="g-field"><label>Frente</label><MultiSelectStatus options={["Operação", "Docagem"]} selected={f.frentes || []} onChange={(v) => setF((p) => ({ ...p, frentes: v }))} /></div>
       <div className="g-field"><label>Área / localização</label><MultiSelectStatus options={[...new Set(rows.map((r) => String(r.area || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt")).concat("Sem área")} selected={f.areas} onChange={(v) => setF((p) => ({ ...p, areas: v }))} /></div>
       <div className="g-field"><label>Material?</label><MultiSelectStatus options={["Sim", "Não"]} selected={f.mats} onChange={(v) => setF((p) => ({ ...p, mats: v }))} /></div>
       <div className="g-field" style={{ marginLeft: "auto", justifyContent: "flex-end", flexDirection: "row", gap: 8 }}>
         <button className="g-btn g-keep" onClick={() => { setReportFn && setReportFn(null); setExportXlsxFn && setExportXlsxFn(null); setStage("crono"); }}>📅 Cronograma por Port Call</button>
+        <button className="g-btn g-keep" onClick={abrirSugestoes} title="Procura itens de Operação (Bordo, TM Master, Failure Report) que parecem ser o mesmo trabalho de itens de Docagem (DNV, Main Deck)">🔗 Sugerir vínculos Operação × Docagem</button>
         <button className="g-btn g-keep" onClick={exportarTabela} title="Exporta todos os itens no formato do modelo de importação">📊 Exportar tabela (Excel)</button>
       </div>
     </div>
@@ -6818,7 +6888,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   );
   return (
     <>
-      {soDoc ? <>{filtrosB}{barraLote}{tabelaB}{drawer}</> : stage === "crono" ? <><div style={{ marginBottom: 10 }}><button className="g-btn g-keep" onClick={() => { setReportFn && setReportFn(null); setExportXlsxFn && setExportXlsxFn(null); setStage("mapa"); }}>← Voltar à tabela de planejamento</button></div>{etapa3}</> : <>{etapa1Quick}{etapaB}</>}
+      {modalSug}{soDoc ? <>{filtrosB}{barraLote}{tabelaB}{drawer}</> : stage === "crono" ? <><div style={{ marginBottom: 10 }}><button className="g-btn g-keep" onClick={() => { setReportFn && setReportFn(null); setExportXlsxFn && setExportXlsxFn(null); setStage("mapa"); }}>← Voltar à tabela de planejamento</button></div>{etapa3}</> : <>{etapa1Quick}{etapaB}</>}
     </>
   );
 }
