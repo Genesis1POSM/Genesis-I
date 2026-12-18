@@ -5810,8 +5810,9 @@ function ServicesView({ portCallMeta, pcLabel, workPackages, updWp, remWp, repea
 const execsDe = (it) => (it && Array.isArray(it.execucoes) ? it.execucoes : []);
 const pctAcumDe = (it) => execsDe(it).reduce((t, e) => t + (Number(e.pct) || 0), 0);
 const mesLabelPt = (ym) => { const [y, m] = String(ym).split("-"); const n = ["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"][Number(m) - 1] || ym; return `${n.charAt(0).toUpperCase()}${n.slice(1)} de ${y}`; };
-const FUNIL_CATEGORIAS = ["Corretiva", "Preventiva", "DNV", "Operação", "Parada Técnica", "Docagem", "Outros"];
-const catsDe = (v, docagem) => (Array.isArray(v) ? v : v ? [v] : docagem ? ["Docagem"] : []);
+const FUNIL_CATEGORIAS = ["Corretiva", "Preventiva", "Docagem"];
+const CAT_LEGADO = { "DNV": "Docagem", "Docagem": "Docagem", "Corretiva": "Corretiva", "Preventiva": "Preventiva" };
+const catsDe = (v, docagem) => { const l = (Array.isArray(v) ? v : v ? [v] : docagem ? ["Docagem"] : []).map((c) => CAT_LEGADO[c]).filter(Boolean); return [...new Set(l)]; };
 const FRENTE_DOC = ["DNV", "Main Deck"];
 const frenteDeOrigem = (o) => (FRENTE_DOC.includes(o) ? "Docagem" : "Operação");
 const STOP_SIM = new Set(["de", "da", "do", "das", "dos", "e", "para", "com", "em", "no", "na", "nos", "nas", "a", "o", "as", "os", "por", "sistema", "item", "geral", "uma", "um", "ao", "dos"]);
@@ -5821,8 +5822,39 @@ const ACAO_STATUS = ["Pendente", "Em andamento", "Concluída"];
 const ACAO_COR = { "Pendente": ["#e5e7eb", "#475569"], "Em andamento": ["#fef3c7", "#b45309"], "Concluída": ["#d1fae5", "#047857"] };
 const specDe = (w) => (w && typeof w.spec === "object" && w.spec) || {};
 const temSpec = (w) => { const sp = specDe(w); return Object.entries(sp).some(([k, v]) => (k === "anexos" ? Array.isArray(v) && v.length : String(v || "").trim())); };
+const specAtiva = (w) => { const sp = specDe(w); return sp.ativo !== undefined ? !!sp.ativo : temSpec(w); };
 const acoesDe = (w) => (Array.isArray(w && w.acoes) ? w.acoes : []);
 const acoesResumo = (w, hojeISO) => { const l = acoesDe(w); const ok = l.filter((a) => a.status === "Concluída").length; const atras = l.filter((a) => a.status !== "Concluída" && a.prazo && a.prazo < hojeISO).length; return { total: l.length, ok, atras }; };
+const diaN = (iso) => { const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? Math.round(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000) : null; };
+const diaBR = (n) => { const d = new Date(n * 86400000); return `${String(d.getUTCDate()).padStart(2, "0")}/${String(d.getUTCMonth() + 1).padStart(2, "0")}`; };
+const isoBR = (iso) => { const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : ""; };
+/* Cronograma: transforma as ações do plano (e as execuções em Port Call) em tarefas com datas e dependências; calcula folga e caminho crítico */
+function montarTarefas(rows) {
+  const tarefas = [];
+  rows.filter((r) => r.status !== "Concluído" && r.status !== "Cancelado").forEach((r) => {
+    const w = r.raw || {}; const fr = frenteDeOrigem(r.origem); const lista = []; let prev = null;
+    acoesDe(w).forEach((a) => {
+      const ini = a.ini || a.prazo; const fim0 = a.prazo || a.ini; if (!ini) return;
+      const t = { id: a.id, rowKey: r.key, item: r.nome, origem: r.origem, frente: fr, tipo: "acao", txt: a.txt || "(sem nome)", resp: a.resp || "", ini, fim: fim0 < ini ? ini : fim0, status: a.status || "Pendente", dep: [] };
+      if (a.dep === "none") { /* sem dependência */ } else if (a.dep) t.dep = [a.dep]; else if (prev) t.dep = [prev.id];
+      lista.push(t); prev = t;
+    });
+    const ultima = [...lista].sort((x, y) => String(y.fim).localeCompare(String(x.fim)))[0];
+    (r.execs || []).filter((e) => e.pc && e.ini && e.fim).forEach((e) => {
+      lista.push({ id: e.id, rowKey: r.key, item: r.nome, origem: r.origem, frente: fr, tipo: "exec", txt: "Executar no Port Call", resp: "", ini: e.ini.slice(0, 10), fim: e.fim.slice(0, 10), status: Number(e.pct) >= 100 ? "Concluída" : "Pendente", dep: ultima ? [ultima.id] : [], pc: e.pc });
+    });
+    lista.forEach((t) => tarefas.push(t));
+  });
+  const byId = new Map(tarefas.map((t) => [t.id, t]));
+  tarefas.forEach((t) => { t.dep = t.dep.filter((d) => byId.has(d)); t.s = diaN(t.ini); t.e = diaN(t.fim) + 1; });
+  const succ = new Map(); tarefas.forEach((t) => t.dep.forEach((d) => { (succ.get(d) || succ.set(d, []).get(d)).push(t); }));
+  tarefas.forEach((t) => { const pe = t.dep.length ? Math.max(...t.dep.map((d) => byId.get(d).e)) : -1e9; t.conflito = t.dep.length && t.s < pe ? pe - t.s : 0; });
+  const fimProj = tarefas.length ? Math.max(...tarefas.map((t) => t.e)) : 0;
+  const memo = new Map(); const visit = new Set();
+  const lf = (t) => { if (memo.has(t.id)) return memo.get(t.id); if (visit.has(t.id)) return fimProj; visit.add(t.id); const ss = succ.get(t.id); const v = ss && ss.length ? Math.min(...ss.map((x) => lf(x) - (x.e - x.s))) : fimProj; visit.delete(t.id); memo.set(t.id, v); return v; };
+  tarefas.forEach((t) => { t.folga = lf(t) - t.e; t.crit = t.folga <= 0 && (t.dep.length > 0 || succ.has(t.id)); });
+  return { tarefas, byId, fimProj };
+}
 const FUNIL_ORIGENS = ["Bordo", "TM Master", "Inspeção", "Failure Report", "DNV", "Main Deck"];
 const FUNIL_DECISOES = ["Porto", "Em Operação", "Parada Técnica", "Docagem", "Aguardando Material"];
 const FUNIL_DEC_LEGADO = { "Faz no porto": "Porto", "Precisa de parada": "Parada Técnica", "Só docagem": "Docagem", "Aguardando material": "Aguardando Material", "Descartar": "" };
@@ -5912,13 +5944,14 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     const extra = ordenadas.map((r) => {
       const ex = r.execs || [];
       return {
-        "Manutenção": r.nome, "Origem": r.origem, "Detalhe": r.info || "", "Decisão": (r.decs || []).join(" + "), "Duração (h)": durEfH(r.decs || [], r.duracaoH) || "", "Análise": r.analise || "",
+        "Manutenção": r.nome, "Origem": r.origem, "Grupo": frenteDeOrigem(r.origem) === "Docagem" ? "Docagem | DNV" : "Operação", "Etapa": etapaDe(r), "Impacto": r.impacto === "—" ? "" : r.impacto, "Área / localização": r.area || "", "Detalhe": r.info || "", "Decisão": (r.decs || []).join(" + "), "Duração (h)": durEfH(r.decs || [], r.duracaoH) || "", "Análise": r.analise || "",
         "Port Call(s)": ex.map((e) => (e.pc ? portCallLabel(e.pc) : "")).filter(Boolean).join(" | "),
         "Início": ex.map((e) => dtf(e.ini)).filter(Boolean).join(" | "), "Fim": ex.map((e) => dtf(e.fim)).filter(Boolean).join(" | "),
         "% executado": ex.length ? ex.map((e) => `${Number(e.pct) || 0}%`).join(" | ") : "", "Confirmado em Serviços": ex.length ? (ex.every((e) => e.conf) ? "Sim" : "Não") : "",
+        "Tem especificações": specAtiva(r.raw) ? "Sim" : "Não", "Vínculo (itens)": membrosDe(r).length > 1 ? membrosDe(r).filter((x) => x.key !== r.key).map((x) => `${x.nome} (${x.origem})`).join(" | ") : "",
         ...Object.fromEntries(SPEC_CAMPOS.map(([k, l]) => ["Espec.: " + l, specDe(r.raw)[k] || ""])), "Espec.: Observações técnicas": specDe(r.raw).obs || "",
         "Espec.: Anexos": (specDe(r.raw).anexos || []).map((x) => [x.nome, x.link].filter(Boolean).join(": ")).join(" | "),
-        "Ações do plano": acoesDe(r.raw).map((a) => `[${a.status}] ${a.txt}${a.resp ? " — " + a.resp : ""}${a.prazo ? " — até " + String(a.prazo).split("-").reverse().join("/") : ""}`).join(" | "),
+        "Ações do plano": acoesDe(r.raw).map((a) => `[${a.status}] ${a.txt}${a.resp ? " — " + a.resp : ""}${a.ini ? " — de " + isoBR(a.ini) : ""}${a.prazo ? " — até " + isoBR(a.prazo) : ""}`).join(" | "),
       };
     });
     const wb = XLSX.utils.book_new();
@@ -5928,6 +5961,16 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     const ws2 = XLSX.utils.json_to_sheet(extra.length ? extra : [{ "—": "Sem itens" }]);
     ws2["!cols"] = [40, 14, 34, 28, 11, 34, 30, 18, 18, 14, 14].map((w) => ({ wch: w }));
     XLSX.utils.book_append_sheet(wb, ws2, "Análise e Cronograma");
+    /* aba Cronograma: tarefas com datas, dependências, folga e caminho crítico */
+    const tarefasX = [...CR.tarefas].sort((a, b) => a.s - b.s).map((t) => ({ "Grupo": t.frente === "Docagem" ? "Docagem | DNV" : "Operação", "Manutenção": t.item, "Origem": t.origem, "Atividade": t.txt, "Tipo": t.tipo === "exec" ? "Execução em Port Call" : "Ação do plano", "Responsável": t.resp, "Início": isoBR(t.ini), "Fim": isoBR(t.fim), "Depende de": t.dep.map((d) => (CR.byId.get(d) || {}).txt).filter(Boolean).join("; "), "Status": t.status, "Folga (dias)": t.dep.length || CR.tarefas.some((x) => x.dep.includes(t.id)) ? t.folga : "", "Caminho crítico": t.crit ? "Sim" : "", "Conflito de dependência": t.conflito > 0 ? `começa ${t.conflito} dia(s) antes` : "" }));
+    const ws3 = XLSX.utils.json_to_sheet(tarefasX.length ? tarefasX : [{ "—": "Sem tarefas com data (preencha início/prazo no plano de ação dos itens)" }]);
+    ws3["!cols"] = [16, 40, 14, 36, 20, 18, 12, 12, 36, 14, 12, 14, 24].map((w) => ({ wch: w }));
+    XLSX.utils.book_append_sheet(wb, ws3, "Cronograma");
+    /* aba Categoria × Decisão (itens em aberto) */
+    const abertosX = rows.filter(funilAberto); const CATSX = [...FUNIL_CATEGORIAS, "Sem categoria"], DECSX = [...FUNIL_DECISOES, "Sem decisão"];
+    const matrizX = CATSX.map((c) => { const linha = { "Categoria": c }; DECSX.forEach((d) => { const l = abertosX.filter((r) => (r.cats.length ? r.cats : ["Sem categoria"]).includes(c) && (r.decs.length ? r.decs : ["Sem decisão"]).includes(d)); linha[d] = l.length ? `${l.length} (${l.filter((r) => r.impacto === "Crítico").length} crít.)` : ""; }); linha["Total"] = abertosX.filter((r) => (r.cats.length ? r.cats : ["Sem categoria"]).includes(c)).length; return linha; });
+    const ws4 = XLSX.utils.json_to_sheet(matrizX); ws4["!cols"] = [18, 16, 16, 16, 16, 20, 16, 10].map((w) => ({ wch: w }));
+    XLSX.utils.book_append_sheet(wb, ws4, "Categoria x Decisão");
     XLSX.writeFile(wb, `genesis-planejamento-${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
@@ -5937,7 +5980,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       <div className="g-field"><label>Situação</label><select value={f.sit} onChange={(e) => setF((p) => ({ ...p, sit: e.target.value }))}>{["Em aberto", "Concluídos", "Cancelados", "Todos"].map((o) => <option key={o}>{o}</option>)}</select></div>
       <div className="g-field"><label>Origem</label><MultiSelectStatus options={FUNIL_ORIGENS} selected={f.origens} onChange={(v) => setF((p) => ({ ...p, origens: v }))} /></div>
       <div className="g-field"><label>Categoria</label><MultiSelectStatus options={[...FUNIL_CATEGORIAS, "Sem categoria"]} selected={f.cats} onChange={(v) => setF((p) => ({ ...p, cats: v }))} /></div>
-      <div className="g-field"><label>Frente</label><MultiSelectStatus options={["Operação", "Docagem"]} selected={f.frentes || []} onChange={(v) => setF((p) => ({ ...p, frentes: v }))} /></div>
+      <div className="g-field"><label>Operação / Docagem</label><MultiSelectStatus options={["Operação", "Docagem"]} selected={f.frentes || []} onChange={(v) => setF((p) => ({ ...p, frentes: v }))} /></div>
       <div className="g-field"><label>Área / localização</label><MultiSelectStatus options={[...new Set(rows.map((r) => String(r.area || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt")).concat("Sem área")} selected={f.areas} onChange={(v) => setF((p) => ({ ...p, areas: v }))} /></div>
       <div className="g-field"><label>Material?</label><MultiSelectStatus options={["Sim", "Não"]} selected={f.mats} onChange={(v) => setF((p) => ({ ...p, mats: v }))} /></div>
       {comDec && <div className="g-field"><label>Decisão</label><select value={f.dec} onChange={(e) => setF((p) => ({ ...p, dec: e.target.value }))}>{["Todas", "Sem decisão", ...FUNIL_DECISOES].map((o) => <option key={o}>{o}</option>)}</select></div>}
@@ -6115,7 +6158,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
             if (tem(row, "PO")) G.po = poV;
             if (tem(row, "Criação PO")) G.matPoData = mx.matPoData;
             if (tem(row, "Aprovadores (nome)", "Aprovadores", "Data aprovação")) G.matAprovs = aprovs;
-            if (tem(row, "Vínculo", "Vinculo")) G.vinculo = mx.vinculo;
+            if (tem(row, "Vínculo", "Vinculo") && !(mx.vinculo && ex.x.vinculoRem && ex.x.vinculoRem === mx.vinculo)) G.vinculo = mx.vinculo; /* vínculo desfeito de propósito não volta com a planilha */
             upd.set(key, { k: ex.k, x: ex.x, G });
             return;
           }
@@ -6536,12 +6579,13 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     const vs = [...new Set(lista.map((r) => (r.raw || {}).vinculo).filter(Boolean))];
     const gid = vs[0] || uid("LK");
     const todos = [...lista, ...rows.filter((x) => vs.includes((x.raw || {}).vinculo))];
-    const vistos = new Set(); todos.forEach((r) => { if (vistos.has(r.key)) return; vistos.add(r.key); set(r, { vinculo: gid }); });
+    const vistos = new Set(); todos.forEach((r) => { if (vistos.has(r.key)) return; vistos.add(r.key); set(r, { vinculo: gid, vinculoRem: "" }); });
   };
   const desvincular = (r) => {
     const resto = membrosDe(r).filter((x) => x.key !== r.key);
-    set(r, { vinculo: "" });
-    if (resto.length === 1) set(resto[0], { vinculo: "" });
+    const gidAnt = (r.raw || {}).vinculo || "";
+    set(r, { vinculo: "", vinculoRem: gidAnt });
+    if (resto.length === 1) set(resto[0], { vinculo: "", vinculoRem: gidAnt });
   };
   const setStatusG = (r, st) => membrosDe(r).forEach((x) => set(x, st === "Concluído" ? { status: st, baixaEm: todayISO() } : { status: st }));
   const etapaDe = (r) => (r.status === "Concluído" ? "Concluído" : r.status === "Cancelado" ? "Cancelado" : principalG(r).execs.length ? "Programado" : (r.decs.length || principalG(r).decs.length) ? "Para programar" : "Para analisar");
@@ -6594,7 +6638,8 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
             return <>
               <div style={{ margin: "12px 0", border: "2px solid #1d4ed8", borderRadius: 12, overflow: "hidden", background: "#f5f9ff" }}>
                 {cab("#1d4ed8", "📋 ESPECIFICAÇÕES DO COMPONENTE", "Dados técnicos do equipamento para planejar e comprar material", null)}
-                <div style={{ padding: "10px 12px 4px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 10px" }}>
+                <label style={{ display: "flex", gap: 8, alignItems: "center", padding: "9px 12px", cursor: "pointer", fontWeight: 700, background: "#e8f0ff" }}><input type="checkbox" checked={specAtiva(w)} onChange={(e) => setSp("ativo", e.target.checked)} /> Este item tem especificações do componente</label>
+                {specAtiva(w) && <><div style={{ padding: "10px 12px 4px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 10px" }}>
                   {SPEC_CAMPOS.map(([k, l, c]) => <div key={k} style={{ gridColumn: c === 2 ? "span 2" : undefined }}>{fld(l, <BufInput style={inp} value={sp[k] || ""} onChange={(e) => setSp(k, e.target.value)} />)}</div>)}
                   <div style={{ gridColumn: "span 2" }}>{fld("Especificações / observações técnicas", <textarea style={{ ...inp, minHeight: 70, resize: "vertical", fontFamily: "inherit" }} value={sp.obs || ""} onChange={(e) => setSp("obs", e.target.value)} placeholder="torques, folgas, fluido, kit de peças, observações…" />)}</div>
                 </div>
@@ -6606,7 +6651,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
                     {/^https?:\/\//i.test(x.link || "") && <a href={x.link} target="_blank" rel="noreferrer" title="Abrir" style={{ fontSize: 12 }}>abrir</a>}
                     <span className="g-btn ghost" onClick={() => setSp("anexos", anex.filter((_, q) => q !== k))} title="Remover"><X size={13} /></span></div>)}
                   <span className="g-btn g-keep" style={{ fontSize: 11, padding: "2px 8px", width: "fit-content" }} onClick={() => setSp("anexos", [...anex, { nome: "", link: "" }])}>+ Anexar arquivo (link)</span>
-                </div>
+                </div></>}
               </div>
               <div style={{ margin: "12px 0", border: "2px solid #047857", borderRadius: 12, overflow: "hidden", background: "#f3fbf7" }}>
                 {cab("#047857", "✅ PLANO DE AÇÃO", `O que fazer, quem faz e até quando · ${resumo.ok} de ${resumo.total} concluídas${resumo.atras ? ` · ${resumo.atras} atrasada(s)` : ""}`, <span className="g-btn g-keep" style={{ background: "#fff", color: "#047857", fontSize: 11, padding: "3px 10px" }} onClick={() => setAc([...ac, { id: uid("ACAO"), txt: "", resp: "", prazo: "", status: "Pendente" }])}>+ Adicionar ação</span>)}
@@ -6614,13 +6659,20 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
                   {fld("Resumo do plano (texto geral)", <TextoAuto style={{ ...inp, borderColor: String(r.plano).trim() || ac.length ? undefined : "var(--warn)" }} value={r.plano} onChange={(v) => set(r, { plano: v })} placeholder="o que será feito" />)}
                   {ac.length === 0 && <div className="g-muted" style={{ fontSize: 12 }}>Nenhuma ação ainda. Use “+ Adicionar ação” para detalhar passo a passo.</div>}
                   {ac.map((a, k) => { const [bg, fg] = ACAO_COR[a.status] || ACAO_COR["Pendente"]; const atrasada = a.status !== "Concluída" && a.prazo && a.prazo < todayISO(); const up = (pt) => setAc(ac.map((y, q) => (q === k ? { ...y, ...pt } : y)));
-                    return <div key={a.id || k} style={{ display: "grid", gridTemplateColumns: "20px 1fr 120px 118px 108px 22px", gap: 4, alignItems: "center", borderTop: "1px solid var(--border)", padding: "5px 0" }}>
-                      <input type="checkbox" checked={a.status === "Concluída"} onChange={(e) => up({ status: e.target.checked ? "Concluída" : "Pendente" })} />
-                      <BufInput style={{ ...inp, textDecoration: a.status === "Concluída" ? "line-through" : undefined }} value={a.txt || ""} placeholder="ação" onChange={(e) => up({ txt: e.target.value })} />
-                      <BufInput style={inp} value={a.resp || ""} placeholder="responsável" onChange={(e) => up({ resp: e.target.value })} />
-                      <BufInput style={{ ...inp, borderColor: atrasada ? "#dc2626" : undefined, color: atrasada ? "#dc2626" : undefined }} type="date" value={a.prazo || ""} title={atrasada ? "Atrasada" : "Prazo"} onChange={(e) => up({ prazo: e.target.value })} />
-                      <select style={{ ...inp, background: bg, color: fg, fontWeight: 700 }} value={a.status || "Pendente"} onChange={(e) => up({ status: e.target.value })}>{ACAO_STATUS.map((o) => <option key={o}>{o}</option>)}</select>
-                      <span className="g-btn ghost" onClick={() => setAc(ac.filter((_, q) => q !== k))} title="Remover ação"><X size={13} /></span>
+                    return <div key={a.id || k} style={{ borderTop: "1px solid var(--border)", padding: "6px 0" }}>
+                      <div style={{ display: "grid", gridTemplateColumns: "20px 1fr 118px 22px", gap: 4, alignItems: "center" }}>
+                        <input type="checkbox" checked={a.status === "Concluída"} onChange={(e) => up({ status: e.target.checked ? "Concluída" : "Pendente" })} />
+                        <BufInput style={{ ...inp, textDecoration: a.status === "Concluída" ? "line-through" : undefined }} value={a.txt || ""} placeholder="ação" onChange={(e) => up({ txt: e.target.value })} />
+                        <select style={{ ...inp, background: bg, color: fg, fontWeight: 700 }} value={a.status || "Pendente"} onChange={(e) => up({ status: e.target.value })}>{ACAO_STATUS.map((o) => <option key={o}>{o}</option>)}</select>
+                        <span className="g-btn ghost" onClick={() => setAc(ac.filter((_, q) => q !== k))} title="Remover ação"><X size={13} /></span>
+                      </div>
+                      <div style={{ display: "grid", gridTemplateColumns: "20px 1fr 118px 118px 1fr", gap: 4, alignItems: "center", marginTop: 3 }}>
+                        <span />
+                        <BufInput style={inp} value={a.resp || ""} placeholder="responsável" onChange={(e) => up({ resp: e.target.value })} />
+                        <BufInput style={inp} type="date" value={a.ini || ""} title="Início" onChange={(e) => up({ ini: e.target.value })} />
+                        <BufInput style={{ ...inp, borderColor: atrasada ? "#dc2626" : undefined, color: atrasada ? "#dc2626" : undefined }} type="date" value={a.prazo || ""} title={atrasada ? "Atrasada" : "Prazo (fim)"} onChange={(e) => up({ prazo: e.target.value })} />
+                        <select style={inp} value={a.dep || ""} title="Depende de" onChange={(e) => up({ dep: e.target.value })}><option value="">Depende de: anterior (auto)</option><option value="none">Sem dependência</option>{ac.filter((y) => y.id !== a.id).map((y, q) => <option key={y.id} value={y.id}>Depende de: {(y.txt || "ação " + (q + 1)).slice(0, 30)}</option>)}</select>
+                      </div>
                     </div>; })}
                 </div>
               </div>
@@ -6727,15 +6779,15 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       <button className="g-btn ghost g-keep" onClick={() => setMarc(new Set())}>Limpar seleção</button>
     </div>
   );
-  const [grupo, setGrupo] = useState("Frente");
+  const [grupo, setGrupo] = useState("Categoria");
   const [fechados, setFechados] = useState(() => new Set());
-  const chaveGrupo = (r) => (grupo === "Frente" ? (frenteDeOrigem(r.origem) === "Docagem" ? "🚢 Docagem (DNV · Main Deck)" : "⚙️ Operação (Bordo · TM Master · Failure Report)") : grupo === "Área" ? String(r.area || "").trim() || "Sem área" : grupo === "Origem" ? r.origem : grupo === "Etapa" ? etapaDe(r) : grupo === "Port Call" ? pcTxt(r) || "Sem Port Call" : "");
+  const chaveGrupo = (r) => (grupo === "Categoria" ? (frenteDeOrigem(r.origem) === "Docagem" ? "Docagem | DNV" : "Operação") : grupo === "Área" ? String(r.area || "").trim() || "Sem área" : grupo === "Etapa" ? etapaDe(r) : grupo === "Port Call" ? pcTxt(r) || "Sem Port Call" : "");
   const gruposB = (() => { const m = new Map(); listaB.forEach((r) => { const k = chaveGrupo(r); (m.get(k) || m.set(k, []).get(k)).push(r); }); return [...m.entries()]; })();
   const tabelaB = (
     <div className="g-panel">
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
         <span className="g-muted" style={{ fontSize: 12 }}>Agrupar por:</span>
-        {["Frente", "Área", "Origem", "Etapa", "Port Call", "Nenhum"].map((o) => <span key={o} className={"g-btn g-keep" + (grupo === o ? " primary" : "")} style={{ padding: "3px 10px", fontSize: 12 }} onClick={() => { setGrupo(o); setFechados(new Set()); }}>{o}</span>)}
+        {["Categoria", "Área", "Etapa", "Port Call", "Nenhum"].map((o) => <span key={o} className={"g-btn g-keep" + (grupo === o ? " primary" : "")} style={{ padding: "3px 10px", fontSize: 12 }} onClick={() => { setGrupo(o); setFechados(new Set()); }}>{o}</span>)}
         {grupo !== "Nenhum" && <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}><span className="g-btn g-keep" style={{ padding: "3px 10px", fontSize: 12 }} onClick={() => setFechados(new Set())}>Abrir todos</span><span className="g-btn g-keep" style={{ padding: "3px 10px", fontSize: 12 }} onClick={() => setFechados(new Set(gruposB.map(([k]) => k)))}>Fechar todos</span></span>}
       </div>
       <div className="g-table-wrap" style={{ maxHeight: 640, overflow: "auto" }}>
@@ -6743,11 +6795,11 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           <thead><tr>
             <th style={{ width: 28 }}><input type="checkbox" checked={todosMarc} onChange={alternarTodos} title="Selecionar todos os itens listados" /></th>
             <SortTh sortKey="nome" sort={ord} setSort={setOrd} style={{ minWidth: 300 }}>Manutenção</SortTh>
-            {grupo !== "Etapa" && <SortTh sortKey="etapa" sort={ord} setSort={setOrd}>Etapa</SortTh>}
-            {grupo !== "Origem" && <SortTh sortKey="origem" sort={ord} setSort={setOrd}>Origem</SortTh>}
+            <SortTh sortKey="etapa" sort={ord} setSort={setOrd}>Etapa</SortTh>
+            <SortTh sortKey="origem" sort={ord} setSort={setOrd}>Origem</SortTh>
             <SortTh sortKey="crit" sort={ord} setSort={setOrd}>Impacto</SortTh>
-            {grupo !== "Área" && <SortTh sortKey="area" sort={ord} setSort={setOrd}>Área</SortTh>}
-            {grupo !== "Port Call" && <SortTh sortKey="pc" sort={ord} setSort={setOrd}>Port Call</SortTh>}
+            <SortTh sortKey="area" sort={ord} setSort={setOrd}>Área</SortTh>
+            <SortTh sortKey="pc" sort={ord} setSort={setOrd}>Port Call</SortTh>
             <th>Detalhes</th>
             <SortTh sortKey="status" sort={ord} setSort={setOrd}>Status</SortTh>
           </tr></thead>
@@ -6766,16 +6818,16 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
                     <tr key={r.key} className="g-row tbl-row" onClick={() => setSel(r.key)} style={{ cursor: "pointer", background: aberto ? "rgba(59,130,246,.10)" : undefined }}>
                       <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={marc.has(r.key)} onChange={() => alternar(r.key)} /></td>
                   <td style={{ whiteSpace: "normal" }}><b>{r.nome}</b>{(r.raw || {}).vinculo && <span title={`Vinculado a: ${membrosDe(r).filter((x) => x.key !== r.key).map((x) => `${x.nome} (${x.origem})`).join("; ")}`} style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 700, padding: "1px 7px", borderRadius: 10, background: "#e0ecff", color: "#1d4ed8" }}>🔗 {membrosDe(r).length}</span>}{r.info && <div className="g-muted" style={{ fontSize: 10.5 }}>{r.info}</div>}</td>
-                      {grupo !== "Etapa" && <td><span style={{ fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 10, background: bg, color: fg, whiteSpace: "nowrap" }}>{etapaDe(r)}</span></td>}
-                      {grupo !== "Origem" && <td style={{ whiteSpace: "normal" }}>{[...new Set([r.origem, ...membrosDe(r).map((x) => x.origem)])].map((o) => <span key={o} style={{ display: "inline-block", margin: "1px 3px 1px 0", fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: ORIG_COR[o] || "#64748b", color: "#fff", whiteSpace: "nowrap" }}>{o}</span>)}</td>}
+                      <td><span style={{ fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 10, background: bg, color: fg, whiteSpace: "nowrap" }}>{etapaDe(r)}</span></td>
+                      <td style={{ whiteSpace: "normal" }}><span style={{ display: "inline-block", fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: ORIG_COR[r.origem] || "#64748b", color: "#fff", whiteSpace: "nowrap" }}>{r.origem}</span></td>
                       <td>{r.impacto && r.impacto !== "—" ? <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: IMP_COR[r.impacto] || "#64748b", color: "#fff" }}>{r.impacto}</span> : <span className="g-muted">—</span>}</td>
-                      {grupo !== "Área" && <td style={{ whiteSpace: "normal" }}>{r.area || <span className="g-muted">—</span>}</td>}
-                      {grupo !== "Port Call" && <td style={{ whiteSpace: "normal" }}>{pcTxt(r) || <span className="g-muted">—</span>}</td>}
+                      <td style={{ whiteSpace: "normal" }}>{r.area || <span className="g-muted">—</span>}</td>
+                      <td style={{ whiteSpace: "normal" }}>{pcTxt(r) || <span className="g-muted">—</span>}</td>
                       <td style={{ whiteSpace: "nowrap" }}>
                         {r.material && <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#fff3d6", color: "#9a6200", marginRight: 4 }}>Material</span>}
-                        {temSpec(r.raw) && <span title="Tem especificações do componente" style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#dbeafe", color: "#1d4ed8", marginRight: 4 }}>📋 Ficha</span>}
+                        {specAtiva(r.raw) && temSpec(r.raw) && <span title="Tem especificações do componente" style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#dbeafe", color: "#1d4ed8", marginRight: 4 }}>📋 Ficha</span>}
                         {q.total > 0 && <span title={q.atras ? `${q.atras} ação(ões) atrasada(s)` : "Plano de ação"} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: q.atras ? "#fee2e2" : q.ok === q.total ? "#d1fae5" : "#fef3c7", color: q.atras ? "#b91c1c" : q.ok === q.total ? "#047857" : "#b45309" }}>✅ {q.ok}/{q.total}{q.atras ? " ⚠" : ""}</span>}
-                        {!r.material && !temSpec(r.raw) && !q.total && <span className="g-muted">—</span>}
+                        {!r.material && !(specAtiva(r.raw) && temSpec(r.raw)) && !q.total && <span className="g-muted">—</span>}
                       </td>
                       <td>{r.status}</td>
                     </tr>
@@ -6788,6 +6840,22 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       </div>
     </div>
   );
+  const CR = useMemo(() => montarTarefas(rows), [rows]);
+  const [gv, setGv] = useState({ modo: "gantt", zoom: 14, frente: "Todas", concl: false });
+  const [vf, setVf] = useState({ areas: [], etapas: [], origens: [], modo: "matriz", cel: null });
+  const concluirTarefa = (t) => { const r = rows.find((x) => x.key === t.rowKey); if (r) set(r, { acoes: acoesDe(r.raw).map((a) => (a.id === t.id ? { ...a, status: "Concluída" } : a)) }); };
+  const barraCrono = (ativo) => (
+    <div style={{ display: "flex", gap: 6, marginBottom: 10, alignItems: "center", flexWrap: "wrap" }}>
+      {[["gantt", "Gantt"], ["lista", "Lista de tarefas"], ["pc", "Por Port Call"]].map(([k, l]) => <button key={k} className={"g-btn g-keep" + (ativo === k ? " primary" : "")} onClick={() => { if (k === "pc") setStage("crono"); else { setGv((p) => ({ ...p, modo: k })); setStage("gantt"); } }}>{l}</button>)}
+      {ativo !== "pc" && <>
+        <span className="g-muted" style={{ marginLeft: 10, fontSize: 12 }}>Frente:</span>
+        <select style={{ ...inp, width: 130 }} value={gv.frente} onChange={(e) => setGv((p) => ({ ...p, frente: e.target.value }))}><option>Todas</option><option>Operação</option><option>Docagem</option></select>
+        {ativo === "gantt" && <><span className="g-muted" style={{ fontSize: 12 }}>Zoom:</span><select style={{ ...inp, width: 110 }} value={gv.zoom} onChange={(e) => setGv((p) => ({ ...p, zoom: Number(e.target.value) }))}><option value={26}>Dia</option><option value={14}>Semana</option><option value={6}>Mês</option></select></>}
+        <label style={{ fontSize: 12, display: "flex", gap: 4, alignItems: "center" }}><input type="checkbox" checked={gv.concl} onChange={(e) => setGv((p) => ({ ...p, concl: e.target.checked }))} />mostrar concluídas</label>
+        <span className="g-muted" style={{ marginLeft: "auto", fontSize: 12 }}>Escopo consolidado: <b>{CR.tarefas.length} atividades</b> · contorno vermelho = caminho crítico · seta = dependência</span>
+      </>}
+    </div>
+  );
   const [sug, setSug] = useState(null);
   const abrirSugestoes = () => {
     const ab = rows.filter(funilAberto).map((r) => ({ r, t: tokensSim(r.nome) }));
@@ -6797,7 +6865,9 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       if (a.t.length < 2) return;
       const cand = [];
       dc.forEach((b) => {
-        if ((a.r.raw || {}).vinculo && (a.r.raw || {}).vinculo === (b.r.raw || {}).vinculo) return;
+        const wa = a.r.raw || {}, wb = b.r.raw || {};
+        if (wa.vinculo && wa.vinculo === wb.vinculo) return;
+        if ((wa.vinculoRem && (wa.vinculoRem === wb.vinculo || wa.vinculoRem === wb.vinculoRem)) || (wb.vinculoRem && wb.vinculoRem === wa.vinculo)) return; /* já foram desvinculados de propósito */
         if (b.t.length < 2) return;
         const sa = new Set(a.t); const inter = b.t.filter((w) => sa.has(w)).length;
         if (inter < 2) return;
@@ -6821,7 +6891,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     comp.forEach((keys) => {
       const membros = rows.filter((r) => keys.includes(r.key) || ((r.raw || {}).vinculo && rows.some((q) => keys.includes(q.key) && (q.raw || {}).vinculo === (r.raw || {}).vinculo)));
       const gid = membros.map((r) => (r.raw || {}).vinculo).find(Boolean) || uid("LK");
-      membros.forEach((r) => set(r, { vinculo: gid }));
+      membros.forEach((r) => set(r, { vinculo: gid, vinculoRem: "" }));
     });
     setSug(null);
   };
@@ -6859,7 +6929,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       <div className="g-field"><label>Buscar</label><input type="text" value={f.busca} onChange={(e) => setF((p) => ({ ...p, busca: e.target.value }))} placeholder="nome, área, empresa…" /></div>
       <div className="g-field"><label>Origem</label><MultiSelectStatus options={FUNIL_ORIGENS} selected={f.origens} onChange={(v) => setF((p) => ({ ...p, origens: v }))} /></div>
       <div className="g-field"><label>Categoria</label><MultiSelectStatus options={[...FUNIL_CATEGORIAS, "Sem categoria"]} selected={f.cats} onChange={(v) => setF((p) => ({ ...p, cats: v }))} /></div>
-      <div className="g-field"><label>Frente</label><MultiSelectStatus options={["Operação", "Docagem"]} selected={f.frentes || []} onChange={(v) => setF((p) => ({ ...p, frentes: v }))} /></div>
+      <div className="g-field"><label>Operação / Docagem</label><MultiSelectStatus options={["Operação", "Docagem"]} selected={f.frentes || []} onChange={(v) => setF((p) => ({ ...p, frentes: v }))} /></div>
       <div className="g-field"><label>Área / localização</label><MultiSelectStatus options={[...new Set(rows.map((r) => String(r.area || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt")).concat("Sem área")} selected={f.areas} onChange={(v) => setF((p) => ({ ...p, areas: v }))} /></div>
       <div className="g-field"><label>Material?</label><MultiSelectStatus options={["Sim", "Não"]} selected={f.mats} onChange={(v) => setF((p) => ({ ...p, mats: v }))} /></div>
       <div className="g-field" style={{ marginLeft: "auto", justifyContent: "flex-end", flexDirection: "row", gap: 8 }}>
@@ -6886,9 +6956,176 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       {drawer}
     </>
   );
+
+  /* ============ CRONOGRAMA (Gantt) ============ */
+  const renderGantt = () => {
+    const hojeISO = todayISO(); const hojeN = diaN(hojeISO);
+    const T = CR.tarefas.filter((t) => (gv.frente === "Todas" || t.frente === gv.frente) && (gv.concl || t.status !== "Concluída"));
+    const abertas = CR.tarefas.filter((t) => t.status !== "Concluída");
+    const doDia = abertas.filter((t) => t.tipo === "acao" && (t.fim < hojeISO || (t.ini <= hojeISO && hojeISO <= t.fim))).sort((a, b) => (b.fim < hojeISO) - (a.fim < hojeISO) || (b.crit ? 1 : 0) - (a.crit ? 1 : 0) || a.fim.localeCompare(b.fim)).slice(0, 8);
+    const atrasadas = abertas.filter((t) => t.tipo === "acao" && t.fim < hojeISO).length;
+    const semResp = abertas.filter((t) => t.tipo === "acao" && !t.resp).length;
+    const conflitos = CR.tarefas.filter((t) => t.conflito > 0 && t.status !== "Concluída");
+    const itensAbertos = rows.filter(funilAberto); const comTarefa = new Set(CR.tarefas.map((t) => t.rowKey)); const semDatas = itensAbertos.filter((r) => !comTarefa.has(r.key)).length;
+    const carga = new Map(); itensAbertos.forEach((r) => (r.execs || []).forEach((e) => { if (e.pc && e.ini && e.fim && e.pc >= hojeISO) carga.set(e.pc, (carga.get(e.pc) || 0) + Math.max(0, (new Date(e.fim) - new Date(e.ini)) / 3600000)); }));
+    const sobrec = [...carga.entries()].map(([pc, h]) => ({ pc, h, cap: portCallMeta?.[pc]?.duration || 24 })).filter((x) => x.h > x.cap);
+    const crit = CR.tarefas.filter((t) => t.crit && t.status !== "Concluída").sort((a, b) => a.s - b.s);
+    const painel = (
+      <div style={{ width: 340, flex: "none" }}>
+        <div className="g-panel" style={{ border: "2px solid #dc2626", marginBottom: 10 }}>
+          <div style={{ fontWeight: 800, fontSize: 14 }}>📍 HOJE · {isoBR(hojeISO)}</div>
+          <div className="g-muted" style={{ fontSize: 11.5, marginBottom: 6 }}>O que fazer hoje, em ordem</div>
+          {doDia.length === 0 && <div className="g-muted" style={{ fontSize: 12 }}>Nada vencendo ou em andamento hoje.</div>}
+          {doDia.map((t) => <div key={t.id} style={{ display: "flex", gap: 6, padding: "6px 0", borderTop: "1px solid var(--border)" }}>
+            <input type="checkbox" checked={false} title="Marcar como concluída" onChange={() => concluirTarefa(t)} />
+            <div style={{ cursor: "pointer", flex: 1 }} onClick={() => setSel(t.rowKey)}><div style={{ fontWeight: 700, fontSize: 12.5 }}>{t.txt}</div><div className="g-muted" style={{ fontSize: 11 }}>{t.item}{t.resp ? ` · ${t.resp}` : ""} · {t.fim < hojeISO ? <b style={{ color: "#dc2626" }}>atrasada desde {isoBR(t.fim)}</b> : `até ${isoBR(t.fim)}`}{t.crit ? " · caminho crítico" : ""}</div></div></div>)}
+        </div>
+        <div className="g-panel" style={{ marginBottom: 10 }}>
+          <div style={{ fontWeight: 700 }}>⚠ Bloqueios e riscos</div>
+          <div style={{ fontSize: 12, lineHeight: 1.7, marginTop: 4 }}>
+            <div>• <b>{atrasadas}</b> ação(ões) atrasada(s)</div>
+            {conflitos.slice(0, 4).map((t) => <div key={t.id}>• “{t.txt}” ({t.item.slice(0, 28)}) começa <b>{t.conflito} dia(s)</b> antes de terminar a dependência</div>)}
+            {conflitos.length > 4 && <div className="g-muted">… e mais {conflitos.length - 4} conflito(s)</div>}
+            {sobrec.map((x) => <div key={x.pc}>• Port Call {portCallLabel(x.pc)}: <b>{Math.round(x.h)}h</b> planejadas para {x.cap}h de janela</div>)}
+            <div>• <b>{semResp}</b> ação(ões) sem responsável</div>
+            <div>• <b>{semDatas}</b> item(ns) aberto(s) sem datas no cronograma</div>
+          </div>
+        </div>
+        <div className="g-panel">
+          <div style={{ fontWeight: 700 }}>🧭 Caminho crítico</div>
+          {crit.length === 0 ? <div className="g-muted" style={{ fontSize: 12, marginTop: 4 }}>Defina datas e dependências nas ações do plano para ver o caminho crítico.</div> : <div style={{ fontSize: 12, marginTop: 4, lineHeight: 1.6 }}>{crit.slice(0, 6).map((t) => <div key={t.id}>→ {t.txt} <span className="g-muted">({t.item.slice(0, 26)})</span></div>)}{crit.length > 6 && <div className="g-muted">… +{crit.length - 6}</div>}<div className="g-muted" style={{ marginTop: 4 }}>Termina em <b>{diaBR(CR.fimProj - 1)}</b></div></div>}
+        </div>
+      </div>
+    );
+    if (gv.modo === "lista") {
+      return <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}><div className="g-panel" style={{ flex: 1, overflow: "auto", maxHeight: 700 }}><table className="g-table"><thead><tr><th>Frente</th><th>Manutenção</th><th>Atividade</th><th>Responsável</th><th>Início</th><th>Fim</th><th>Depende de</th><th>Status</th><th>Folga</th></tr></thead><tbody>
+        {T.length === 0 && <tr><td colSpan={9} className="g-muted" style={{ textAlign: "center", padding: 16 }}>Nenhuma tarefa. Adicione ações com datas no plano de ação dos itens.</td></tr>}
+        {[...T].sort((a, b) => a.s - b.s).map((t) => <tr key={t.id} className="tbl-row" style={{ cursor: "pointer" }} onClick={() => setSel(t.rowKey)}>
+          <td>{t.frente === "Docagem" ? "Docagem | DNV" : "Operação"}</td><td style={{ whiteSpace: "normal" }}>{t.item}</td><td style={{ whiteSpace: "normal" }}><b>{t.txt}</b></td><td>{t.resp || <span className="g-muted">—</span>}</td><td>{isoBR(t.ini)}</td><td>{isoBR(t.fim)}</td>
+          <td style={{ whiteSpace: "normal", fontSize: 11 }}>{t.dep.map((d) => (CR.byId.get(d) || {}).txt).filter(Boolean).join("; ") || "—"}{t.conflito > 0 && <b style={{ color: "#dc2626" }}> ⚠ conflito</b>}</td>
+          <td>{t.status}</td><td>{t.crit ? <b style={{ color: "#dc2626" }}>crítica</b> : t.dep.length || CR.tarefas.some((x) => x.dep.includes(t.id)) ? `${t.folga} d` : "—"}</td></tr>)}
+      </tbody></table></div>{painel}</div>;
+    }
+    if (!T.length) return <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}><div className="g-panel g-muted" style={{ flex: 1 }}>Nenhuma tarefa com data ainda. No <b>plano de ação</b> de cada item (gaveta) informe início, prazo e “depende de” — e programe os itens em Port Call. As tarefas aparecem aqui automaticamente.</div>{painel}</div>;
+    const minD = Math.min(hojeN, ...T.map((t) => t.s)) - 2, maxD = Math.max(hojeN, ...T.map((t) => t.e)) + 4; const dw = gv.zoom; const LW = 300, RH = 26;
+    const blocos = ["Operação", "Docagem"].map((fr) => ({ fr, ts: T.filter((t) => t.frente === fr).sort((a, b) => a.s - b.s || String(a.item).localeCompare(String(b.item), "pt")) })).filter((g) => g.ts.length);
+    const linhas = []; blocos.forEach((g) => { linhas.push({ h: g.fr === "Docagem" ? "🚢 Docagem | DNV" : "⚙️ Operação", n: g.ts.length }); g.ts.forEach((t) => linhas.push({ t })); });
+    const pos = new Map(); linhas.forEach((l, i) => { if (l.t) pos.set(l.t.id, { x: (l.t.s - minD) * dw, w: Math.max(5, (l.t.e - l.t.s) * dw), y: 34 + i * RH }); });
+    const W = (maxD - minD) * dw, H = 34 + linhas.length * RH + 10;
+    const semanas = []; for (let d = minD; d <= maxD; d++) { if (new Date(d * 86400000).getUTCDay() === 1) semanas.push(d); }
+    const cor = (t) => (t.tipo === "exec" ? "#16a34a" : t.frente === "Docagem" ? "#7c3aed" : "#2563eb");
+    const setas = []; T.forEach((t) => t.dep.forEach((d) => { const a = pos.get(d), b = pos.get(t.id); if (a && b) setas.push({ k: d + t.id, a, b, bad: t.conflito > 0 }); }));
+    return (
+      <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
+        <div className="g-panel" style={{ flex: 1, minWidth: 0, padding: 0 }}>
+          <div style={{ display: "flex", maxHeight: 660, overflowY: "auto", overflowX: "hidden" }}>
+            <div style={{ width: LW, flex: "none", position: "relative", height: H, borderRight: "1px solid var(--border)", background: "var(--surface, #fff)" }}>
+              <div style={{ height: 30, padding: "7px 10px", fontWeight: 700, background: "#f1f5f9", borderBottom: "1px solid var(--border)" }}>Frente / Atividade</div>
+              {linhas.map((l, i) => l.h ? <div key={i} style={{ position: "absolute", top: 34 + i * RH, left: 0, right: 0, height: RH, background: "#e8eefb", padding: "5px 10px", fontWeight: 800 }}>{l.h} <span className="g-muted" style={{ fontWeight: 400 }}>· {l.n}</span></div>
+                : <div key={i} onClick={() => setSel(l.t.rowKey)} title={`${l.t.item}\n${l.t.txt}`} style={{ position: "absolute", top: 34 + i * RH, left: 0, right: 0, height: RH, padding: "5px 10px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", cursor: "pointer", fontSize: 12, opacity: l.t.status === "Concluída" ? .5 : 1 }}><b>{l.t.txt}</b> <span className="g-muted">· {l.t.item}</span></div>)}
+            </div>
+            <div style={{ flex: 1, overflowX: "auto", minWidth: 0 }}>
+              <div style={{ position: "relative", width: W, height: H }}>
+                <div style={{ position: "absolute", left: 0, top: 0, width: W, height: 30, background: "#f1f5f9", borderBottom: "1px solid var(--border)" }} />
+                {semanas.map((d) => <div key={d} style={{ position: "absolute", left: (d - minD) * dw, top: 0, bottom: 0, borderLeft: "1px solid #e5e9f2", paddingLeft: 4, paddingTop: 8, fontSize: 10.5, color: "#64748b", fontWeight: 600 }}>{diaBR(d)}</div>)}
+                {linhas.map((l, i) => l.h ? <div key={i} style={{ position: "absolute", top: 34 + i * RH, left: 0, width: W, height: RH, background: "#e8eefb" }} /> : null)}
+                <div style={{ position: "absolute", left: (hojeN - minD) * dw, top: 0, bottom: 0, borderLeft: "2px dashed #dc2626", zIndex: 3 }}><span style={{ position: "absolute", top: 2, left: -16, background: "#dc2626", color: "#fff", fontSize: 9.5, padding: "1px 5px", borderRadius: 5 }}>HOJE</span></div>
+                <svg width={W} height={H} style={{ position: "absolute", left: 0, top: 0, pointerEvents: "none", zIndex: 2 }}><defs><marker id="seta" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#334155" /></marker></defs>
+                  {setas.map((q) => { const x1 = q.a.x + q.a.w, y1 = q.a.y + RH / 2, x2 = q.b.x, y2 = q.b.y + RH / 2; return <path key={q.k} d={`M${x1} ${y1} H${x1 + 6} V${y2} H${Math.max(x2, x1 + 6)}`} stroke={q.bad ? "#ea580c" : "#334155"} strokeWidth="1.4" fill="none" markerEnd="url(#seta)" />; })}</svg>
+                {linhas.map((l, i) => { if (!l.t) return null; const q = pos.get(l.t.id); const t = l.t; return <div key={t.id} onClick={() => setSel(t.rowKey)} title={`${t.item}\n${t.txt}${t.resp ? "\nResp.: " + t.resp : ""}\n${isoBR(t.ini)} → ${isoBR(t.fim)}${t.crit ? "\nCaminho crítico" : t.dep.length ? `\nFolga: ${t.folga} dia(s)` : ""}${t.conflito ? `\n⚠ começa ${t.conflito} dia(s) antes do fim da dependência` : ""}`} style={{ position: "absolute", left: q.x, top: q.y + 4, width: q.w, height: RH - 8, borderRadius: 5, background: cor(t), opacity: t.status === "Concluída" ? .4 : 1, outline: t.crit ? "2px solid #dc2626" : t.conflito ? "2px solid #ea580c" : "none", cursor: "pointer", zIndex: 1 }} />; })}
+              </div>
+            </div>
+          </div>
+        </div>
+        {painel}
+      </div>
+    );
+  };
+
+  /* ============ VISÃO CATEGORIA × DECISÃO (e Prontidão) ============ */
+  const renderVisao = () => {
+    const hojeISO = todayISO();
+    const base = rows.filter(funilAberto).filter((r) => (!vf.areas.length || vf.areas.includes(String(r.area || "").trim() || "Sem área")) && (!vf.etapas.length || vf.etapas.includes(etapaDe(r))) && (!vf.origens.length || vf.origens.includes(r.origem)));
+    const CATS = [...FUNIL_CATEGORIAS, "Sem categoria"], DECS = [...FUNIL_DECISOES, "Sem decisão"];
+    const catsR = (r) => (r.cats.length ? r.cats : ["Sem categoria"]); const decsR = (r) => (r.decs.length ? r.decs : ["Sem decisão"]);
+    const celula = (c, d) => base.filter((r) => catsR(r).includes(c) && decsR(r).includes(d));
+    const horas = (l) => Math.round(l.reduce((t, r) => t + (Number(durEfH(r.decs, r.duracaoH)) || 0), 0));
+    const sel = vf.cel ? celula(vf.cel[0], vf.cel[1]) : null;
+    const areasOp = [...new Set(rows.map((r) => String(r.area || "").trim() || "Sem área"))].sort((a, b) => a.localeCompare(b, "pt"));
+    const filtrosV = (
+      <div className="g-panel" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+        <button className={"g-btn g-keep" + (vf.modo === "matriz" ? " primary" : "")} onClick={() => setVf((p) => ({ ...p, modo: "matriz" }))}>Matriz</button>
+        <button className={"g-btn g-keep" + (vf.modo === "pront" ? " primary" : "")} onClick={() => setVf((p) => ({ ...p, modo: "pront" }))}>Prontidão e janelas</button>
+        <div className="g-field" style={{ margin: 0 }}><label>Área</label><MultiSelectStatus options={areasOp} selected={vf.areas} onChange={(v) => setVf((p) => ({ ...p, areas: v }))} /></div>
+        <div className="g-field" style={{ margin: 0 }}><label>Origem</label><MultiSelectStatus options={FUNIL_ORIGENS} selected={vf.origens} onChange={(v) => setVf((p) => ({ ...p, origens: v }))} /></div>
+        <div className="g-field" style={{ margin: 0 }}><label>Etapa</label><MultiSelectStatus options={["Para analisar", "Para programar", "Programado"]} selected={vf.etapas} onChange={(v) => setVf((p) => ({ ...p, etapas: v }))} /></div>
+        <span className="g-muted" style={{ marginLeft: "auto", fontSize: 12 }}>{base.length} itens em aberto</span>
+      </div>
+    );
+    if (vf.modo === "matriz") {
+      return <>{filtrosV}
+        <div className="g-panel" style={{ overflowX: "auto" }}>
+          <div style={{ display: "grid", gridTemplateColumns: `130px repeat(${DECS.length}, minmax(120px,1fr)) 70px`, gap: 6 }}>
+            <div />{DECS.map((d) => <div key={d} style={{ textAlign: "center", fontWeight: 700, padding: 6, background: "#dbe4f5", borderRadius: 8, fontSize: 12 }}>{d}</div>)}<div style={{ textAlign: "center", fontWeight: 700, padding: 6 }}>Total</div>
+            {CATS.map((c) => {
+              const itensC = base.filter((r) => catsR(r).includes(c)); if (c === "Sem categoria" && !itensC.length) return null;
+              return [<div key={c} style={{ fontWeight: 800, padding: "12px 8px", background: "#dbe4f5", borderRadius: 8 }}>{c}</div>,
+                ...DECS.map((d) => { const l = celula(c, d); const cr = l.filter((r) => r.impacto === "Crítico").length; const ativa = vf.cel && vf.cel[0] === c && vf.cel[1] === d;
+                  if (!l.length) return <div key={c + d} style={{ minHeight: 84, borderRadius: 8, background: "#f4f6fa", opacity: .55 }} />;
+                  return <div key={c + d} onClick={() => setVf((p) => ({ ...p, cel: ativa ? null : [c, d] }))} style={{ minHeight: 84, borderRadius: 8, padding: "8px 10px", cursor: "pointer", border: ativa ? "2px solid #3b82f6" : "1px solid var(--border)", background: cr >= 3 ? "#fff1f1" : "#fff" }}><div style={{ fontSize: 24, fontWeight: 800 }}>{l.length}</div><div className="g-muted" style={{ fontSize: 11.5 }}>{horas(l) ? `${horas(l)} h` : "—"}</div>{cr > 0 && <span style={{ fontSize: 10.5, fontWeight: 700, padding: "1px 8px", borderRadius: 10, background: "#dc2626", color: "#fff" }}>{cr} crítico{cr > 1 ? "s" : ""}</span>}</div>; }),
+                <div key={c + "t"} style={{ textAlign: "center", fontWeight: 800, fontSize: 16, paddingTop: 28 }}>{itensC.length}</div>];
+            })}
+          </div>
+          <div className="g-muted" style={{ fontSize: 11.5, marginTop: 8 }}>Cada célula: quantidade de itens, horas estimadas e críticos. Itens com mais de uma decisão ou categoria aparecem em cada uma. Clique numa célula para ver a lista. Vermelho = 3 ou mais críticos.</div>
+        </div>
+        {sel && <div className="g-panel"><b>{vf.cel[0]} × {vf.cel[1]}</b> <span className="g-muted">· {sel.length} itens</span>
+          <table className="g-table" style={{ marginTop: 6 }}><thead><tr><th>Manutenção</th><th>Origem</th><th>Impacto</th><th>Área</th><th>Etapa</th><th>Port Call</th></tr></thead><tbody>
+            {sel.map((r) => <tr key={r.key} className="tbl-row" style={{ cursor: "pointer" }} onClick={() => setSel(r.key)}><td style={{ whiteSpace: "normal" }}><b>{r.nome}</b></td><td><span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: ORIG_COR[r.origem] || "#64748b", color: "#fff" }}>{r.origem}</span></td><td>{r.impacto && r.impacto !== "—" ? r.impacto : "—"}</td><td>{r.area || "—"}</td><td>{etapaDe(r)}</td><td>{pcTxt(r) || "—"}</td></tr>)}
+          </tbody></table></div>}
+        {drawer}</>;
+    }
+    /* prontidão e janelas */
+    const carga = new Map(); rows.filter(funilAberto).forEach((r) => (r.execs || []).forEach((e) => { if (e.pc && e.ini && e.fim) carga.set(e.pc, (carga.get(e.pc) || 0) + Math.max(0, (new Date(e.fim) - new Date(e.ini)) / 3600000)); }));
+    const futuros = pcsTodos.filter((d) => d >= hojeISO).slice(0, 6);
+    const cap = (d) => portCallMeta?.[d]?.duration || 24;
+    const prontidao = (r) => {
+      const w = r.raw || {}; const ap = aprovsDe(w).filter((a) => a.nome || a.data); const aprovOk = ap.length > 0 && ap.every((a) => a.nome && a.data);
+      const temRC = !!(w.matRc || r.po); const q = acoesResumo(w, hojeISO);
+      let mat = "—", cor = "ok";
+      if (r.material) { if (r.po) mat = "✔ PO emitida"; else if (w.matRc) { mat = "⏳ RC aberta"; cor = "mid"; } else { mat = "✖ sem RC"; cor = "no"; } if (!aprovOk && cor === "ok") { cor = "mid"; } if (!ap.length) cor = cor === "no" ? "no" : "mid"; }
+      const aprText = r.material ? (aprovOk ? "✔" : ap.length ? "⏳ parcial" : "✖ pendente") : "—";
+      if (q.total && q.ok < q.total && cor === "ok") cor = "mid"; if (q.atras) cor = "no";
+      return { mat, aprText, cor, plano: q.total ? `${q.ok}/${q.total}${q.atras ? " ⚠" : ""}` : "—", ficha: specAtiva(w) ? (temSpec(w) ? "✔" : "⏳") : "—" };
+    };
+    const usado = new Map(carga);
+    const quando = (r) => {
+      if (r.decs.includes("Docagem") && !r.decs.includes("Porto")) return "Docagem";
+      const p = principalG(r); if (p.execs.length) return "📅 " + pcTxt(r) + " (programado)";
+      const dur = Number(durEfH(r.decs, r.duracaoH)) || 9;
+      const pc = futuros.find((d) => (usado.get(d) || 0) + dur <= cap(d));
+      if (pc) { usado.set(pc, (usado.get(pc) || 0) + dur); return portCallLabel(pc); }
+      return r.decs.length ? "sem janela livre" : "decidir primeiro";
+    };
+    const lista = base.filter((r) => !secundarioG(r)).map((r) => ({ r, p: prontidao(r) })).sort((a, b) => ["no", "mid", "ok"].indexOf(a.p.cor) - ["no", "mid", "ok"].indexOf(b.p.cor)).slice(0, 150).map((x) => ({ ...x, q: quando(x.r) }));
+    const COR = { ok: "#16a34a", mid: "#ca8a04", no: "#dc2626" };
+    return <>{filtrosV}
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+        {futuros.length === 0 && <div className="g-panel g-muted" style={{ flex: 1 }}>Nenhum Port Call futuro cadastrado.</div>}
+        {futuros.map((d) => { const h = Math.round(carga.get(d) || 0), c = cap(d), pc = Math.round((h / c) * 100); const co = pc > 100 ? "#dc2626" : pc > 75 ? "#ca8a04" : "#16a34a";
+          return <div key={d} className="g-panel" style={{ flex: "1 1 190px", margin: 0 }}><b>Port Call {portCallLabel(d)}</b><div className="g-muted" style={{ fontSize: 11.5 }}>{c}h de janela · {h}h planejadas</div><div style={{ height: 9, background: "#e5e7eb", borderRadius: 5, marginTop: 6 }}><div style={{ height: 9, width: `${Math.min(100, pc)}%`, background: co, borderRadius: 5 }} /></div><div style={{ fontWeight: 800, color: co, marginTop: 2 }}>{pc}% da janela</div></div>; })}
+      </div>
+      <div className="g-panel" style={{ overflow: "auto", maxHeight: 640 }}>
+        <table className="g-table"><thead><tr><th>Manutenção</th><th>Decisão</th><th>Prontidão</th><th>Material</th><th>Aprovação</th><th>Plano</th><th>Ficha</th><th>Pode ser feita em</th></tr></thead><tbody>
+          {lista.map(({ r, p, q }) => <tr key={r.key} className="tbl-row" style={{ cursor: "pointer" }} onClick={() => setSel(r.key)}><td style={{ whiteSpace: "normal" }}><b>{r.nome}</b></td><td style={{ whiteSpace: "normal" }}>{r.decs.join(" · ") || <span className="g-muted">—</span>}</td><td><span style={{ display: "inline-block", width: 13, height: 13, borderRadius: 7, background: COR[p.cor] }} title={p.cor === "ok" ? "Pronto" : p.cor === "mid" ? "Pendências" : "Bloqueado"} /></td><td>{p.mat}</td><td>{p.aprText}</td><td>{p.plano}</td><td>{p.ficha}</td><td><b>{q}</b></td></tr>)}
+        </tbody></table>
+        <div className="g-muted" style={{ fontSize: 11.5, marginTop: 6 }}>Semáforo: verde = material/aprovação/plano em dia · amarelo = pendências · vermelho = sem RC ou ação atrasada. “Pode ser feita em” sugere o primeiro Port Call futuro com horas livres (somando os itens já sugeridos).</div>
+      </div>
+      {drawer}</>;
+  };
+
   return (
     <>
-      {modalSug}{soDoc ? <>{filtrosB}{barraLote}{tabelaB}{drawer}</> : stage === "crono" ? <><div style={{ marginBottom: 10 }}><button className="g-btn g-keep" onClick={() => { setReportFn && setReportFn(null); setExportXlsxFn && setExportXlsxFn(null); setStage("mapa"); }}>← Voltar à tabela de planejamento</button></div>{etapa3}</> : <>{etapa1Quick}{etapaB}</>}
+      {modalSug}{soDoc ? <>{filtrosB}{barraLote}{tabelaB}{drawer}</> : stage === "visao" ? renderVisao() : stage === "gantt" ? <>{barraCrono(gv.modo)}{renderGantt()}{drawer}</> : stage === "crono" ? <>{barraCrono("pc")}{etapa3}</> : <>{etapa1Quick}{etapaB}</>}
     </>
   );
 }
@@ -7092,8 +7329,9 @@ function PlanejamentoView({ setPortCallMeta, workPackages, updWp, materials, set
   return (
     <>
       <div className="g-mode-toggle" style={{ marginBottom: 16, width: "fit-content", display: soDocagem ? "none" : undefined }}>
-        <button className={planSubTab === "funil" && funilStage !== "crono" ? "active" : ""} onClick={() => { setReportFn(null); setExportXlsxFn(null); setPlanSubTab("funil"); setFunilStage("mapa"); }}>Mapeamento</button>
-        <button className={planSubTab === "funil" && funilStage === "crono" ? "active" : ""} onClick={() => { setReportFn(null); setExportXlsxFn(null); setPlanSubTab("funil"); setFunilStage("crono"); }}>Cronograma</button>
+        <button className={planSubTab === "funil" && !["crono", "visao", "gantt"].includes(funilStage) ? "active" : ""} onClick={() => { setReportFn(null); setExportXlsxFn(null); setPlanSubTab("funil"); setFunilStage("mapa"); }}>Mapeamento</button>
+        <button className={planSubTab === "funil" && funilStage === "visao" ? "active" : ""} onClick={() => { setReportFn(null); setExportXlsxFn(null); setPlanSubTab("funil"); setFunilStage("visao"); }}>Visão Categoria × Decisão</button>
+        <button className={planSubTab === "funil" && (funilStage === "crono" || funilStage === "gantt") ? "active" : ""} onClick={() => { setReportFn(null); setExportXlsxFn(null); setPlanSubTab("funil"); setFunilStage("gantt"); }}>Cronograma</button>
         <button className={planSubTab === "docagemcat" ? "active" : ""} onClick={() => { setReportFn(null); setExportXlsxFn(null); setPlanSubTab("docagemcat"); }}>Docagem</button>
       </div>
 
