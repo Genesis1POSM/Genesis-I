@@ -5937,7 +5937,8 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
         "Manutenção": r.nome, "Origem": r.origem, "Categoria": (r.cats || []).join(", "), "Área / localização": r.area || "", "Empresa": r.empresa || "", "Plano de ação": r.plano || "",
         "Impacto": r.impacto === "—" ? "" : r.impacto, "Material?": r.material ? "Sim" : "Não",
         "GEN": w.matGnsi || "", "Criação GEN": br(w.matGnsiData), "RC": w.matRc || "", "Criação RC": br(w.matRcData), "PO": r.po || "", "Criação PO": br(w.matPoData),
-        "Aprovadores (nome)": ap.map((a) => a.nome || "").join("; "), "Data aprovação": ap.map((a) => br(a.data)).join("; "), "Vínculo": w.vinculo || "", "Status": r.status || "", "ID (não alterar)": r.src === "V" ? r.refKey : r.id,
+        "Aprovadores (nome)": ap.map((a) => a.nome || "").join("; "), "Data aprovação": ap.map((a) => br(a.data)).join("; "), "Vínculo": w.vinculo || "", "Status": r.status || "", "Decisão": (r.decs || []).join(" + "), "Duração (h)": r.duracaoH || "", "Tem especificações": specAtiva(w) ? "Sim" : "Não",
+        ...Object.fromEntries(SPEC_CAMPOS.map(([k, l]) => ["Espec.: " + l, specDe(w)[k] || ""])), "Espec.: Observações técnicas": specDe(w).obs || "", "Espec.: Anexos": (specDe(w).anexos || []).map((x) => [x.nome, x.link].filter(Boolean).join(": ")).join(" | "), "ID (não alterar)": r.src === "V" ? r.refKey : r.id,
       };
     });
     const dtf = (v) => (v ? String(v).replace("T", " ") : "");
@@ -5971,6 +5972,8 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     const matrizX = CATSX.map((c) => { const linha = { "Categoria": c }; DECSX.forEach((d) => { const l = abertosX.filter((r) => (r.cats.length ? r.cats : ["Sem categoria"]).includes(c) && (r.decs.length ? r.decs : ["Sem decisão"]).includes(d)); linha[d] = l.length ? `${l.length} (${l.filter((r) => r.impacto === "Crítico").length} crít.)` : ""; }); linha["Total"] = abertosX.filter((r) => (r.cats.length ? r.cats : ["Sem categoria"]).includes(c)).length; return linha; });
     const ws4 = XLSX.utils.json_to_sheet(matrizX); ws4["!cols"] = [18, 16, 16, 16, 16, 20, 16, 10].map((w) => ({ wch: w }));
     XLSX.utils.book_append_sheet(wb, ws4, "Categoria x Decisão");
+    const wsI = XLSX.utils.aoa_to_sheet(instrucoesMapa(true)); wsI["!cols"] = [46, 110].map((w) => ({ wch: w }));
+    XLSX.utils.book_append_sheet(wb, wsI, "Como preencher");
     XLSX.writeFile(wb, `genesis-planejamento-${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
@@ -6078,12 +6081,8 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   const enter = (e) => { if (e.key === "Enter") adicionar(); };
   const porOrigem = FUNIL_ORIGENS.map((o) => ({ o, n: abertos.filter((r) => r.origem === o).length })).filter((x) => x.n);
 
-  const MAPA_COLS = ["Manutenção", "Origem", "Categoria", "Área / localização", "Empresa", "Plano de ação", "Impacto", "Material?", "GEN", "Criação GEN", "RC", "Criação RC", "PO", "Criação PO", "Aprovadores (nome)", "Data aprovação", "Vínculo", "Status"];
-  const baixarModeloMapa = () => {
-    const wb = XLSX.utils.book_new();
-    const ex = { "Manutenção": "Troca do selo da bomba 2", "Origem": "Bordo", "Categoria": "Corretiva", "Área / localização": "Praça de máquinas", "Empresa": "Empresa X", "Plano de ação": "Substituir selo mecânico", "Impacto": "Médio", "Material?": "Sim", "GEN": "12345", "Criação GEN": "01/12/2026", "RC": "67890", "Criação RC": "02/12/2026", "PO": "", "Criação PO": "", "Aprovadores (nome)": "Fulano; Beltrano", "Data aprovação": "03/12/2026; 05/12/2026", "Status": "A Executar" };
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([ex], { header: MAPA_COLS }), "Mapeamento");
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
+  const MAPA_COLS = ["Manutenção", "Origem", "Categoria", "Área / localização", "Empresa", "Plano de ação", "Impacto", "Material?", "GEN", "Criação GEN", "RC", "Criação RC", "PO", "Criação PO", "Aprovadores (nome)", "Data aprovação", "Vínculo", "Status", "Decisão", "Duração (h)", "Tem especificações", ...SPEC_CAMPOS.map(([, l]) => "Espec.: " + l), "Espec.: Observações técnicas", "Espec.: Anexos"];
+  const instrucoesMapa = (exportada) => [
       ["Coluna", "Valores aceitos"],
       ["Manutenção", "Obrigatório. Itens que já existem (mesmo ID ou mesmo nome) são ATUALIZADOS com o que estiver na planilha. Para trocar o nome de um item existente, mantenha a coluna ID (não alterar) do arquivo exportado."],
       ["Origem", FUNIL_ORIGENS.join(" / ") + " (vazio = Bordo). DNV vai para a lista de docagem."],
@@ -6097,7 +6096,17 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       ["Data aprovação", "Uma data por aprovador, na mesma ordem e separadas por ponto e vírgula (;). Ex.: 03/12/2026; 05/12/2026"],
       ["Vínculo", "Código do grupo: itens com o mesmo código são o MESMO trabalho (ex.: job do TM Master = item DNV = Main Deck). Deixe como está para manter."],
       ["Status", PLAN_STATUS.join(" / ")],
-    ]), "Instruções");
+      ["Decisão", FUNIL_DECISOES.join(" / ") + " (mais de uma separadas por + ou vírgula). Vazio = não altera."],
+      ["Duração (h)", "Número de horas estimadas"],
+      ["Tem especificações", "Sim / Não — abre ou esconde o bloco de especificações do item"],
+      ["Espec.: Componente, TAG, Fabricante, Modelo, Nº de série, Part number, Capacidade, Pressão, Potência, Peso, Horas, Observações técnicas", "Texto livre. Se preencher algum, o item passa a ter especificações."],
+      ["Espec.: Anexos", "nome: link — vários separados por | . Ex.: Manual: https://…/manual.pdf | Desenho: \\\\servidor\\pasta\\desenho.pdf"],
+    ].concat(exportada ? [[],["COMO USAR ESTA PLANILHA EXPORTADA",""],["1. Aba \"Mapeamento\"","É a ÚNICA aba que o sistema lê na importação. Edite as células, adicione linhas novas no fim, ou apague linhas para excluir do sistema."],["2. Coluna \"ID (não alterar)\"","Não mexa. É ela que diz ao sistema qual item é qual. Em linhas NOVAS deixe vazia."],["3. Linha apagada","Se você apagar uma linha da planilha e importar, o item é EXCLUÍDO do sistema (o sistema pede confirmação antes)."],["4. Abas \"Análise e Cronograma\", \"Cronograma\" e \"Categoria x Decisão\"","São só para CONSULTA (resumo, datas, dependências, matriz). Não são lidas na importação — alterações nelas não voltam para o sistema."],["5. Port Call e ações do plano (datas, dependências)","Edite no sistema (gaveta do item). Na planilha aparecem só para consulta. Decisão, duração e especificações PODEM ser editadas aqui na aba Mapeamento."]] : []);
+  const baixarModeloMapa = () => {
+    const wb = XLSX.utils.book_new();
+    const ex = { "Manutenção": "Troca do selo da bomba 2", "Origem": "Bordo", "Categoria": "Corretiva", "Área / localização": "Praça de máquinas", "Empresa": "Empresa X", "Plano de ação": "Substituir selo mecânico", "Impacto": "Médio", "Material?": "Sim", "GEN": "12345", "Criação GEN": "01/12/2026", "RC": "67890", "Criação RC": "02/12/2026", "PO": "", "Criação PO": "", "Aprovadores (nome)": "Fulano; Beltrano", "Data aprovação": "03/12/2026; 05/12/2026", "Status": "A Executar" };
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([ex], { header: MAPA_COLS }), "Mapeamento");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(instrucoesMapa(false)), "Instruções");
     XLSX.writeFile(wb, "Modelo-Importacao-Mapeamento.xlsx");
   };
   const importarMapa = (file) => {
@@ -6121,6 +6130,21 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
         const novosM = [], novosD = []; let dup = 0, vazio = 0;
         const upd = new Map(); /* id -> {k, x, g} */
         const tem = (row, ...cs) => { const m = row.__m || (g(row, "x"), row.__m); return cs.some((c) => nn(c) in m); };
+        const lerDec = (row) => g(row, "Decisão", "Decisao").split(/[,;/+]/).map((x) => achar(FUNIL_DECISOES, x.trim(), "")).filter(Boolean);
+        const lerSpec = (row, atual) => {
+          const colsSp = SPEC_CAMPOS.map(([k, l]) => [k, "Espec.: " + l]);
+          const algum = tem(row, "Tem especificações", "Espec.: Observações técnicas", "Espec.: Anexos") || colsSp.some(([, c]) => tem(row, c)); if (!algum) return null;
+          const sp = { ...(atual || {}) };
+          colsSp.forEach(([k, c]) => { if (tem(row, c)) sp[k] = g(row, c); });
+          if (tem(row, "Espec.: Observações técnicas")) sp.obs = g(row, "Espec.: Observações técnicas");
+          if (tem(row, "Espec.: Anexos")) sp.anexos = g(row, "Espec.: Anexos").split("|").map((t) => t.trim()).filter(Boolean).map((t) => { const m = t.match(/^(https?:\/\/.*)$/i); if (m) return { nome: "", link: m[1] }; const i = t.indexOf(": "); return i > 0 ? { nome: t.slice(0, i), link: t.slice(i + 2) } : { nome: t, link: "" }; });
+          const conteudo = Object.entries(sp).some(([k, v]) => k !== "ativo" && (Array.isArray(v) ? v.length : String(v || "").trim()));
+          if (tem(row, "Tem especificações")) { const v = nn(g(row, "Tem especificações")); sp.ativo = v === "sim" || v === "s" || v === "1" || v === "true" || conteudo; }
+          else if (conteudo && sp.ativo === undefined) sp.ativo = true;
+          const normSp = (o) => JSON.stringify(Object.entries(o || {}).filter(([k, v]) => !(k === "ativo" && (v === false || v === undefined)) && (Array.isArray(v) ? v.length : String(v || "").trim())).sort(([x], [y]) => x.localeCompare(y)));
+          if (atual && normSp(sp) === normSp(atual) && (sp.ativo === undefined || !!sp.ativo === specAtiva({ spec: atual }))) return null;
+          return sp;
+        };
         json.forEach((row) => {
           const nome = g(row, "Manutenção"); if (!nome) { vazio++; return; }
           const idv = g(row, "ID (não alterar)", "ID");
@@ -6128,7 +6152,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           const origemTxt = nn(g(row, "Origem")) === "due" ? "TM Master" : g(row, "Origem");
           const origem = achar(FUNIL_ORIGENS, origemTxt, "Bordo");
           const status = achar(PLAN_STATUS, g(row, "Status"), "A Executar");
-          const decisao = g(row, "Decisão", "Decisao").split(/[,;/]/).map((x) => achar(FUNIL_DECISOES, x.trim(), "")).filter(Boolean);
+          const decisao = lerDec(row);
           const dur = Number(String(g(row, "Duração (h)")).replace(",", "."));
           const aprovs = (() => { const ns = g(row, "Aprovadores (nome)", "Aprovadores").split(/[;\n]/).map((x) => x.trim()); const ds = g(row, "Data aprovação").split(/[;\n]/).map((x) => dtIso(x.trim())); const n = Math.max(ns.filter(Boolean).length ? ns.length : 0, ds.filter(Boolean).length ? ds.length : 0); return Array.from({ length: n }, (_, k) => ({ nome: ns[k] || "", data: ds[k] || "" })); })();
           const mx = { matGnsi: g(row, "GEN", "GNSI"), matGnsiData: dtIso(g(row, "Criação GEN", "Criação GNSI")), matRc: g(row, "RC"), matRcData: dtIso(g(row, "Criação RC")), matPoData: dtIso(g(row, "Criação PO")), matAprovs: aprovs, vinculo: g(row, "Vínculo", "Vinculo") };
@@ -6158,6 +6182,9 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
             if (tem(row, "PO")) G.po = poV;
             if (tem(row, "Criação PO")) G.matPoData = mx.matPoData;
             if (tem(row, "Aprovadores (nome)", "Aprovadores", "Data aprovação")) G.matAprovs = aprovs;
+            if (tem(row, "Decisão", "Decisao")) G.decisao = lerDec(row);
+            if (tem(row, "Duração (h)") && g(row, "Duração (h)") !== "") { const dd = Number(String(g(row, "Duração (h)")).replace(",", ".")); if (dd > 0) G.duracaoH = dd; }
+            { const sp = lerSpec(row, specDe(ex.x)); if (sp) G.spec = sp; }
             if (tem(row, "Vínculo", "Vinculo") && !(mx.vinculo && ex.x.vinculoRem && ex.x.vinculoRem === mx.vinculo)) G.vinculo = mx.vinculo; /* vínculo desfeito de propósito não volta com a planilha */
             upd.set(key, { k: ex.k, x: ex.x, G });
             return;
@@ -6166,14 +6193,14 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           if (vir) { if (vistosV.has(vir.refKey)) { dup++; return; } vistosV.add(vir.refKey); }
           if (vistos.has(nn(nome))) { dup++; return; }
           vistos.add(nn(nome));
-          const base = { nome, ...(categoria.length ? { categoria } : {}), empresa: g(row, "Empresa"), planoAcao: g(row, "Plano de ação"), status, ...(decisao.length ? { decisao } : {}), ...mx, ...(dur > 0 ? { duracaoH: dur } : {}) };
+          const base = { nome, ...(categoria.length ? { categoria } : {}), empresa: g(row, "Empresa"), planoAcao: g(row, "Plano de ação"), status, ...(decisao.length ? { decisao } : {}), ...mx, ...(dur > 0 ? { duracaoH: dur } : {}), ...(lerSpec(row, {}) ? { spec: lerSpec(row, {}) } : {}) };
           if (origem === "DNV") novosD.push({ id: uid("DOC"), ...base, localizacao: g(row, "Área / localização"), tipoPeriodo: "", necessitaMaterial: mat, poRelacionada: poV, previsaoExecucao: "", dataConclusao: "", linkedServiceId: null });
           else novosM.push({ id: uid("PLAN"), ...base, ...(vir ? { refKey: vir.refKey, descricaoProblema: vir.desc || vir.info || "" } : {}), origem, departamento: g(row, "Área / localização"), descricaoProblema: "", rc: g(row, "RC"), obs: g(row, "Observação"), precisaMaterial: mat, materialNecessario: g(row, "Material necessário"), poMaterial: poV, impacto: achar(IMPACT_LEVELS, g(row, "Impacto"), "Baixo"), dataExecucao: "", linkedServiceId: null, jobTipo: "", jobNo: "", justificativa: "" });
         });
         /* aplica as alterações nos itens existentes (e muda de lista se a origem passar a/deixar de ser DNV) */
         const aplicar = ({ k, x, G }) => {
           const destino = G.origem ? (G.origem === "DNV" ? "D" : "M") : k;
-          const comum = { ...(G.nome !== undefined ? { nome: G.nome } : {}), ...(G.categoria !== undefined ? { categoria: G.categoria } : {}), ...(G.empresa !== undefined ? { empresa: G.empresa } : {}), ...(G.plano !== undefined ? { planoAcao: G.plano } : {}), ...(G.status ? { status: G.status } : {}), ...(G.matGnsi !== undefined ? { matGnsi: G.matGnsi } : {}), ...(G.matGnsiData !== undefined ? { matGnsiData: G.matGnsiData } : {}), ...(G.matRc !== undefined ? { matRc: G.matRc } : {}), ...(G.matRcData !== undefined ? { matRcData: G.matRcData } : {}), ...(G.matPoData !== undefined ? { matPoData: G.matPoData } : {}), ...(G.matAprovs !== undefined ? { matAprovs: G.matAprovs } : {}), ...(G.vinculo !== undefined ? { vinculo: G.vinculo } : {}) };
+          const comum = { ...(G.nome !== undefined ? { nome: G.nome } : {}), ...(G.decisao !== undefined ? { decisao: G.decisao } : {}), ...(G.duracaoH !== undefined ? { duracaoH: G.duracaoH } : {}), ...(G.spec !== undefined ? { spec: G.spec } : {}), ...(G.categoria !== undefined ? { categoria: G.categoria } : {}), ...(G.empresa !== undefined ? { empresa: G.empresa } : {}), ...(G.plano !== undefined ? { planoAcao: G.plano } : {}), ...(G.status ? { status: G.status } : {}), ...(G.matGnsi !== undefined ? { matGnsi: G.matGnsi } : {}), ...(G.matGnsiData !== undefined ? { matGnsiData: G.matGnsiData } : {}), ...(G.matRc !== undefined ? { matRc: G.matRc } : {}), ...(G.matRcData !== undefined ? { matRcData: G.matRcData } : {}), ...(G.matPoData !== undefined ? { matPoData: G.matPoData } : {}), ...(G.matAprovs !== undefined ? { matAprovs: G.matAprovs } : {}), ...(G.vinculo !== undefined ? { vinculo: G.vinculo } : {}) };
           if (destino === "D") return { ...x, ...comum, ...(G.area !== undefined ? { localizacao: G.area } : k === "M" ? { localizacao: x.departamento || "" } : {}), ...(G.mat !== undefined ? { necessitaMaterial: G.mat } : k === "M" ? { necessitaMaterial: !!x.precisaMaterial } : {}), ...(G.po !== undefined ? { poRelacionada: G.po } : k === "M" ? { poRelacionada: x.poMaterial || "" } : {}) };
           return { ...x, ...comum, ...(G.origem ? { origem: G.origem } : k === "D" ? { origem: "Bordo" } : {}), ...(G.area !== undefined ? { departamento: G.area } : k === "D" ? { departamento: x.localizacao || "" } : {}), ...(G.mat !== undefined ? { precisaMaterial: G.mat } : k === "D" ? { precisaMaterial: !!x.necessitaMaterial } : {}), ...(G.po !== undefined ? { poMaterial: G.po } : k === "D" ? { poMaterial: x.poRelacionada || "" } : {}), ...(G.matRc !== undefined ? { rc: G.matRc } : {}), ...(G.impacto ? { impacto: G.impacto } : {}) };
         };
