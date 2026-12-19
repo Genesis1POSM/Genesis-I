@@ -5821,7 +5821,10 @@ const SPEC_CAMPOS = [["componente", "Componente / Equipamento", 2], ["tag", "TAG
 const ACAO_STATUS = ["Pendente", "Em andamento", "Concluída"];
 const ACAO_COR = { "Pendente": ["#e5e7eb", "#475569"], "Em andamento": ["#fef3c7", "#b45309"], "Concluída": ["#d1fae5", "#047857"] };
 const specDe = (w) => (w && typeof w.spec === "object" && w.spec) || {};
-const temSpec = (w) => { const sp = specDe(w); return Object.entries(sp).some(([k, v]) => (k === "anexos" ? Array.isArray(v) && v.length : String(v || "").trim())); };
+const compsDe = (w) => { const sp = specDe(w); if (Array.isArray(sp.comps)) return sp.comps; const { ativo, comps, ...leg } = sp; return Object.keys(leg).length ? [leg] : []; };
+const compVazio = (c) => !Object.entries(c || {}).some(([k, v]) => (k === "anexos" ? Array.isArray(v) && v.length : String(v || "").trim()));
+const temSpec = (w) => compsDe(w).some((c) => !compVazio(c));
+const specCols = (c) => ({ ...Object.fromEntries(SPEC_CAMPOS.map(([k, l]) => ["Espec.: " + l, (c || {})[k] || ""])), "Espec.: Observações técnicas": (c || {}).obs || "", "Espec.: Anexos": ((c || {}).anexos || []).map((x) => [x.nome, x.link].filter(Boolean).join(": ")).join(" | ") });
 const specAtiva = (w) => { const sp = specDe(w); return sp.ativo !== undefined ? !!sp.ativo : temSpec(w); };
 const acoesDe = (w) => (Array.isArray(w && w.acoes) ? w.acoes : []);
 const acoesResumo = (w, hojeISO) => { const l = acoesDe(w); const ok = l.filter((a) => a.status === "Concluída").length; const atras = l.filter((a) => a.status !== "Concluída" && a.prazo && a.prazo < hojeISO).length; return { total: l.length, ok, atras }; };
@@ -5931,15 +5934,16 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     const ordO2 = (o) => { const i = FUNIL_ORIGENS.indexOf(o); return i < 0 ? 99 : i; };
     const ordenadas = [...rows].sort((a, b) => ordO2(a.origem) - ordO2(b.origem));
     const br = (d) => { const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : ""; };
-    const mapa = ordenadas.map((r) => {
-      const w = r.raw || {}; const ap = aprovsDe(w).filter((a) => a.nome || a.data);
-      return {
+    const mapa = ordenadas.flatMap((r) => {
+      const w = r.raw || {}; const ap = aprovsDe(w).filter((a) => a.nome || a.data); const cmps = compsDe(w);
+      const main = {
         "Manutenção": r.nome, "Origem": r.origem, "Categoria": (r.cats || []).join(", "), "Área / localização": r.area || "", "Empresa": r.empresa || "", "Plano de ação": r.plano || "",
         "Impacto": r.impacto === "—" ? "" : r.impacto, "Material?": r.material ? "Sim" : "Não",
         "GEN": w.matGnsi || "", "Criação GEN": br(w.matGnsiData), "RC": w.matRc || "", "Criação RC": br(w.matRcData), "PO": r.po || "", "Criação PO": br(w.matPoData),
         "Aprovadores (nome)": ap.map((a) => a.nome || "").join("; "), "Data aprovação": ap.map((a) => br(a.data)).join("; "), "Vínculo": w.vinculo || "", "Status": r.status || "", "Decisão": (r.decs || []).join(" + "), "Duração (h)": r.duracaoH || "", "Tem especificações": specAtiva(w) ? "Sim" : "Não",
-        ...Object.fromEntries(SPEC_CAMPOS.map(([k, l]) => ["Espec.: " + l, specDe(w)[k] || ""])), "Espec.: Observações técnicas": specDe(w).obs || "", "Espec.: Anexos": (specDe(w).anexos || []).map((x) => [x.nome, x.link].filter(Boolean).join(": ")).join(" | "), "ID (não alterar)": r.src === "V" ? r.refKey : r.id,
+        ...specCols(cmps[0]), "ID (não alterar)": r.src === "V" ? r.refKey : r.id,
       };
+      return [main, ...cmps.slice(1).map((c) => ({ "Manutenção": r.nome, ...specCols(c), "ID (não alterar)": main["ID (não alterar)"] }))];
     });
     const dtf = (v) => (v ? String(v).replace("T", " ") : "");
     const extra = ordenadas.map((r) => {
@@ -5950,8 +5954,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
         "Início": ex.map((e) => dtf(e.ini)).filter(Boolean).join(" | "), "Fim": ex.map((e) => dtf(e.fim)).filter(Boolean).join(" | "),
         "% executado": ex.length ? ex.map((e) => `${Number(e.pct) || 0}%`).join(" | ") : "", "Confirmado em Serviços": ex.length ? (ex.every((e) => e.conf) ? "Sim" : "Não") : "",
         "Tem especificações": specAtiva(r.raw) ? "Sim" : "Não", "Vínculo (itens)": membrosDe(r).length > 1 ? membrosDe(r).filter((x) => x.key !== r.key).map((x) => `${x.nome} (${x.origem})`).join(" | ") : "",
-        ...Object.fromEntries(SPEC_CAMPOS.map(([k, l]) => ["Espec.: " + l, specDe(r.raw)[k] || ""])), "Espec.: Observações técnicas": specDe(r.raw).obs || "",
-        "Espec.: Anexos": (specDe(r.raw).anexos || []).map((x) => [x.nome, x.link].filter(Boolean).join(": ")).join(" | "),
+        "Componentes": compsDe(r.raw).filter((c) => !compVazio(c)).map((c) => [c.componente, c.fabricante, c.modelo].filter(Boolean).join(" ") || "(sem nome)").join(" | "),
         "Ações do plano": acoesDe(r.raw).map((a) => `[${a.status}] ${a.txt}${a.resp ? " — " + a.resp : ""}${a.ini ? " — de " + isoBR(a.ini) : ""}${a.prazo ? " — até " + isoBR(a.prazo) : ""}`).join(" | "),
       };
     });
@@ -6100,6 +6103,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       ["Duração (h)", "Número de horas estimadas"],
       ["Tem especificações", "Sim / Não — abre ou esconde o bloco de especificações do item"],
       ["Espec.: Componente, TAG, Fabricante, Modelo, Nº de série, Part number, Capacidade, Pressão, Potência, Peso, Horas, Observações técnicas", "Texto livre. Se preencher algum, o item passa a ter especificações."],
+      ["Mais de um componente no mesmo item", "Ex.: o equipamento e o conversor dele. Repita a linha do item (mesmo ID ou mesmo nome em Manutenção) e preencha SÓ as colunas \"Espec.\" na linha de baixo — cada linha extra vira um componente. Não precisa repetir as outras colunas."],
       ["Espec.: Anexos", "nome: link — vários separados por | . Ex.: Manual: https://…/manual.pdf | Desenho: \\\\servidor\\pasta\\desenho.pdf"],
     ].concat(exportada ? [[],["COMO USAR ESTA PLANILHA EXPORTADA",""],["1. Aba \"Mapeamento\"","É a ÚNICA aba que o sistema lê na importação. Edite as células, adicione linhas novas no fim, ou apague linhas para excluir do sistema."],["2. Coluna \"ID (não alterar)\"","Não mexa. É ela que diz ao sistema qual item é qual. Em linhas NOVAS deixe vazia."],["3. Linha apagada","Se você apagar uma linha da planilha e importar, o item é EXCLUÍDO do sistema (o sistema pede confirmação antes)."],["4. Abas \"Análise e Cronograma\", \"Cronograma\" e \"Categoria x Decisão\"","São só para CONSULTA (resumo, datas, dependências, matriz). Não são lidas na importação — alterações nelas não voltam para o sistema."],["5. Port Call e ações do plano (datas, dependências)","Edite no sistema (gaveta do item). Na planilha aparecem só para consulta. Decisão, duração e especificações PODEM ser editadas aqui na aba Mapeamento."]] : []);
   const baixarModeloMapa = () => {
@@ -6115,7 +6119,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     reader.onload = (evt) => {
       try {
         const wb = XLSX.read(evt.target.result, { type: "array" });
-        const json = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" });
+        const json0 = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" });
         const nn = (t) => String(t || "").toLowerCase().replace(/–/g, "-").split(/\s+/).filter(Boolean).join(" ");
         const g = (row, ...cs) => { const m = row.__m || (row.__m = Object.fromEntries(Object.keys(row).map((k) => [nn(k), row[k]]))); for (const c of cs) { const v = m[nn(c)]; if (v !== undefined && String(v).trim() !== "") return String(v).trim(); } return ""; };
         const dtIso = (v) => { const t = String(v || "").trim(); if (!t) return ""; if (/^\d{4,6}(\.\d+)?$/.test(t) && Number(t) > 20000) { const d = new Date(Math.round((Number(t) - 25569) * 86400000)); return d.toISOString().slice(0, 10); } const m = t.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/); if (m) return `${m[3].length === 2 ? "20" + m[3] : m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`; return /^\d{4}-\d{2}-\d{2}/.test(t) ? t.slice(0, 10) : ""; };
@@ -6125,25 +6129,33 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
         const virtualPorRef = new Map(), virtualPorNome = new Map();
         rows.filter((r) => r.src === "V").forEach((r) => { virtualPorRef.set(r.refKey, r); if (!virtualPorNome.has(nn(r.nome))) virtualPorNome.set(nn(r.nome), r); });
         const visiveis = new Set(rows.map((r) => r.key));
-        const planilhaComIds = json.some((row) => g(row, "ID (não alterar)", "ID"));
+        const planilhaComIds = json0.some((row) => g(row, "ID (não alterar)", "ID"));
         const achar = (lista, v, pad) => lista.find((o) => nn(o) === nn(v)) || pad;
         const novosM = [], novosD = []; let dup = 0, vazio = 0;
         const upd = new Map(); /* id -> {k, x, g} */
         const tem = (row, ...cs) => { const m = row.__m || (g(row, "x"), row.__m); return cs.some((c) => nn(c) in m); };
         const lerDec = (row) => g(row, "Decisão", "Decisao").split(/[,;/+]/).map((x) => achar(FUNIL_DECISOES, x.trim(), "")).filter(Boolean);
+        const parseAnex = (txt) => String(txt || "").split("|").map((t) => t.trim()).filter(Boolean).map((t) => { const m = t.match(/^(https?:\/\/.*)$/i); if (m) return { nome: "", link: m[1] }; const i = t.indexOf(": "); return i > 0 ? { nome: t.slice(0, i), link: t.slice(i + 2) } : { nome: t, link: "" }; });
+        const compLinha = (row) => { const c = {}; SPEC_CAMPOS.forEach(([k, l]) => { const v = g(row, "Espec.: " + l); if (v) c[k] = v; }); const o = g(row, "Espec.: Observações técnicas"); if (o) c.obs = o; const an = g(row, "Espec.: Anexos"); if (an) c.anexos = parseAnex(an); return c; };
+        /* linhas seguintes do MESMO item (mesmo ID ou nome) só com colunas "Espec." = outros componentes do equipamento */
+        const json = []; const primeiras = new Map();
+        json0.forEach((row) => {
+          const nome = g(row, "Manutenção"), idv = g(row, "ID (não alterar)", "ID");
+          const chaves = [idv && "i:" + idv, nome && "n:" + nn(nome)].filter(Boolean);
+          const prim = chaves.map((k) => primeiras.get(k)).find(Boolean);
+          if (prim) { const c = compLinha(row); if (!compVazio(c)) { (prim.__extras = prim.__extras || []).push(c); return; } }
+          else chaves.forEach((k) => primeiras.set(k, row));
+          json.push(row);
+        });
         const lerSpec = (row, atual) => {
-          const colsSp = SPEC_CAMPOS.map(([k, l]) => [k, "Espec.: " + l]);
-          const algum = tem(row, "Tem especificações", "Espec.: Observações técnicas", "Espec.: Anexos") || colsSp.some(([, c]) => tem(row, c)); if (!algum) return null;
-          const sp = { ...(atual || {}) };
-          colsSp.forEach(([k, c]) => { if (tem(row, c)) sp[k] = g(row, c); });
-          if (tem(row, "Espec.: Observações técnicas")) sp.obs = g(row, "Espec.: Observações técnicas");
-          if (tem(row, "Espec.: Anexos")) sp.anexos = g(row, "Espec.: Anexos").split("|").map((t) => t.trim()).filter(Boolean).map((t) => { const m = t.match(/^(https?:\/\/.*)$/i); if (m) return { nome: "", link: m[1] }; const i = t.indexOf(": "); return i > 0 ? { nome: t.slice(0, i), link: t.slice(i + 2) } : { nome: t, link: "" }; });
-          const conteudo = Object.entries(sp).some(([k, v]) => k !== "ativo" && (Array.isArray(v) ? v.length : String(v || "").trim()));
-          if (tem(row, "Tem especificações")) { const v = nn(g(row, "Tem especificações")); sp.ativo = v === "sim" || v === "s" || v === "1" || v === "true" || conteudo; }
-          else if (conteudo && sp.ativo === undefined) sp.ativo = true;
-          const normSp = (o) => JSON.stringify(Object.entries(o || {}).filter(([k, v]) => !(k === "ativo" && (v === false || v === undefined)) && (Array.isArray(v) ? v.length : String(v || "").trim())).sort(([x], [y]) => x.localeCompare(y)));
-          if (atual && normSp(sp) === normSp(atual) && (sp.ativo === undefined || !!sp.ativo === specAtiva({ spec: atual }))) return null;
-          return sp;
+          const algum = tem(row, "Tem especificações", "Espec.: Observações técnicas", "Espec.: Anexos") || SPEC_CAMPOS.some(([, l]) => tem(row, "Espec.: " + l)); if (!algum) return null;
+          const comps = [compLinha(row), ...(row.__extras || [])].filter((c) => !compVazio(c));
+          const conteudo = comps.length > 0; const antes = !!atual && Object.keys(atual).length > 0;
+          const ativoAtual = specAtiva({ spec: atual || {} });
+          let ativo; if (tem(row, "Tem especificações")) { const v = nn(g(row, "Tem especificações")); ativo = v === "sim" || v === "s" || v === "1" || v === "true" || conteudo; } else ativo = conteudo ? true : ativoAtual;
+          const nc = (l) => JSON.stringify((l || []).filter((c) => !compVazio(c)).map((c) => Object.fromEntries(Object.entries(c).filter(([k, v]) => (k === "anexos" ? v.length : String(v || "").trim())).sort(([x], [y]) => x.localeCompare(y)))));
+          if (antes && nc(comps) === nc(compsDe({ spec: atual })) && ativo === ativoAtual) return null;
+          return { ...(atual || {}), comps, ativo };
         };
         json.forEach((row) => {
           const nome = g(row, "Manutenção"); if (!nome) { vazio++; return; }
@@ -6658,27 +6670,36 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           {fld("Categoria", <ChipsLista valores={r.cats} opcoes={FUNIL_CATEGORIAS} vazio onChange={(v) => set(r, { categoria: v })} />)}
           <div style={{ display: "flex", gap: 8 }}>{fld("Área / localização", <TextoAuto style={inp} value={r.area} onChange={(v) => set(r, { area: v })} />, { flex: 1 })}{fld("Empresa", <TextoAuto style={inp} value={r.empresa} onChange={(v) => set(r, { empresa: v })} />, { flex: 1 })}</div>
           {(() => {
-            const sp = specDe(w); const setSp = (k, v) => set(r, { spec: { ...sp, [k]: v } });
-            const anex = Array.isArray(sp.anexos) ? sp.anexos : [];
+            const sp = specDe(w); const comps = compsDe(w); const setSp = (k, v) => set(r, { spec: { ...sp, comps, [k]: v } });
+            const setComps = (nl) => set(r, { spec: { ...sp, comps: nl } });
             const ac = acoesDe(w); const setAc = (nl) => set(r, { acoes: nl }); const resumo = acoesResumo(w, todayISO());
             const cab = (cor, titulo, sub, acao) => <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: cor, color: "#fff", padding: "9px 12px" }}><div><div style={{ fontWeight: 800, fontSize: 13, letterSpacing: ".3px" }}>{titulo}</div><div style={{ fontSize: 11, opacity: .88 }}>{sub}</div></div>{acao}</div>;
             return <>
               <div style={{ margin: "12px 0", border: "2px solid #1d4ed8", borderRadius: 12, overflow: "hidden", background: "#f5f9ff" }}>
                 {cab("#1d4ed8", "📋 ESPECIFICAÇÕES DO COMPONENTE", "Dados técnicos do equipamento para planejar e comprar material", null)}
                 <label style={{ display: "flex", gap: 8, alignItems: "center", padding: "9px 12px", cursor: "pointer", fontWeight: 700, background: "#e8f0ff" }}><input type="checkbox" checked={specAtiva(w)} onChange={(e) => setSp("ativo", e.target.checked)} /> Este item tem especificações do componente</label>
-                {specAtiva(w) && <><div style={{ padding: "10px 12px 4px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 10px" }}>
-                  {SPEC_CAMPOS.map(([k, l, c]) => <div key={k} style={{ gridColumn: c === 2 ? "span 2" : undefined }}>{fld(l, <BufInput style={inp} value={sp[k] || ""} onChange={(e) => setSp(k, e.target.value)} />)}</div>)}
-                  <div style={{ gridColumn: "span 2" }}>{fld("Especificações / observações técnicas", <textarea style={{ ...inp, minHeight: 70, resize: "vertical", fontFamily: "inherit" }} value={sp.obs || ""} onChange={(e) => setSp("obs", e.target.value)} placeholder="torques, folgas, fluido, kit de peças, observações…" />)}</div>
-                </div>
-                <div style={{ margin: "0 12px 12px", border: "1.5px dashed #93c5fd", borderRadius: 8, padding: "8px 10px", background: "#fff" }}>
-                  <div style={{ fontSize: 10.5, textTransform: "uppercase", color: "#64748b", marginBottom: 4 }}>📎 Anexos (nome + link do arquivo)</div>
-                  {anex.map((x, k) => <div key={k} style={{ display: "flex", gap: 4, marginBottom: 4, alignItems: "center" }}>
-                    <BufInput style={{ ...inp, flex: 1 }} value={x.nome || ""} placeholder="nome (ex.: Manual SNH660)" onChange={(e) => setSp("anexos", anex.map((y, q) => (q === k ? { ...y, nome: e.target.value } : y)))} />
-                    <BufInput style={{ ...inp, flex: 1.4 }} value={x.link || ""} placeholder="link / caminho (OneDrive, Drive, rede)" onChange={(e) => setSp("anexos", anex.map((y, q) => (q === k ? { ...y, link: e.target.value } : y)))} />
-                    {/^https?:\/\//i.test(x.link || "") && <a href={x.link} target="_blank" rel="noreferrer" title="Abrir" style={{ fontSize: 12 }}>abrir</a>}
-                    <span className="g-btn ghost" onClick={() => setSp("anexos", anex.filter((_, q) => q !== k))} title="Remover"><X size={13} /></span></div>)}
-                  <span className="g-btn g-keep" style={{ fontSize: 11, padding: "2px 8px", width: "fit-content" }} onClick={() => setSp("anexos", [...anex, { nome: "", link: "" }])}>+ Anexar arquivo (link)</span>
-                </div></>}
+                {specAtiva(w) && <div style={{ padding: "8px 12px 12px" }}>
+                  {(comps.length ? comps : [{}]).map((c, i, arr) => {
+                    const base = comps.length ? comps : [{}]; const anex = Array.isArray(c.anexos) ? c.anexos : [];
+                    const upC = (k, v) => setComps(base.map((y, q) => (q === i ? { ...y, [k]: v } : y)));
+                    return <div key={i} style={{ border: "1px solid #bfdbfe", borderRadius: 10, background: "#fff", padding: "8px 10px", marginBottom: 8 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}><b style={{ fontSize: 12, color: "#1d4ed8" }}>Componente {i + 1} de {arr.length}{c.componente ? " · " + c.componente : ""}</b>{arr.length > 1 && <span className="g-btn ghost danger" title="Remover este componente" onClick={() => setComps(base.filter((_, q) => q !== i))}><X size={13} /></span>}</div>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 10px" }}>
+                        {SPEC_CAMPOS.map(([k, l, cc]) => <div key={k} style={{ gridColumn: cc === 2 ? "span 2" : undefined }}>{fld(l, <BufInput style={inp} value={c[k] || ""} onChange={(e) => upC(k, e.target.value)} />)}</div>)}
+                        <div style={{ gridColumn: "span 2" }}>{fld("Especificações / observações técnicas", <textarea style={{ ...inp, minHeight: 60, resize: "vertical", fontFamily: "inherit" }} value={c.obs || ""} onChange={(e) => upC("obs", e.target.value)} placeholder="torques, folgas, fluido, kit de peças, observações…" />)}</div>
+                      </div>
+                      <div style={{ border: "1.5px dashed #93c5fd", borderRadius: 8, padding: "6px 8px", background: "#f8fbff" }}>
+                        <div style={{ fontSize: 10.5, textTransform: "uppercase", color: "#64748b", marginBottom: 4 }}>📎 Anexos (nome + link do arquivo)</div>
+                        {anex.map((x, k) => <div key={k} style={{ display: "flex", gap: 4, marginBottom: 4, alignItems: "center" }}>
+                          <BufInput style={{ ...inp, flex: 1 }} value={x.nome || ""} placeholder="nome (ex.: Manual)" onChange={(e) => upC("anexos", anex.map((y, q) => (q === k ? { ...y, nome: e.target.value } : y)))} />
+                          <BufInput style={{ ...inp, flex: 1.4 }} value={x.link || ""} placeholder="link / caminho (OneDrive, Drive, rede)" onChange={(e) => upC("anexos", anex.map((y, q) => (q === k ? { ...y, link: e.target.value } : y)))} />
+                          {/^https?:\/\//i.test(x.link || "") && <a href={x.link} target="_blank" rel="noreferrer" title="Abrir" style={{ fontSize: 12 }}>abrir</a>}
+                          <span className="g-btn ghost" onClick={() => upC("anexos", anex.filter((_, q) => q !== k))} title="Remover"><X size={13} /></span></div>)}
+                        <span className="g-btn g-keep" style={{ fontSize: 11, padding: "2px 8px", width: "fit-content" }} onClick={() => upC("anexos", [...anex, { nome: "", link: "" }])}>+ Anexar arquivo (link)</span>
+                      </div>
+                    </div>; })}
+                  <span className="g-btn g-keep primary" style={{ fontSize: 12 }} onClick={() => setComps([...(comps.length ? comps : [{}]), {}])}>+ Adicionar outro componente (ex.: conversor, motor, bomba…)</span>
+                </div>}
               </div>
               <div style={{ margin: "12px 0", border: "2px solid #047857", borderRadius: 12, overflow: "hidden", background: "#f3fbf7" }}>
                 {cab("#047857", "✅ PLANO DE AÇÃO", `O que fazer, quem faz e até quando · ${resumo.ok} de ${resumo.total} concluídas${resumo.atras ? ` · ${resumo.atras} atrasada(s)` : ""}`, <span className="g-btn g-keep" style={{ background: "#fff", color: "#047857", fontSize: 11, padding: "3px 10px" }} onClick={() => setAc([...ac, { id: uid("ACAO"), txt: "", resp: "", prazo: "", status: "Pendente" }])}>+ Adicionar ação</span>)}
@@ -6852,7 +6873,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
                       <td style={{ whiteSpace: "normal" }}>{pcTxt(r) || <span className="g-muted">—</span>}</td>
                       <td style={{ whiteSpace: "nowrap" }}>
                         {r.material && <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#fff3d6", color: "#9a6200", marginRight: 4 }}>Material</span>}
-                        {specAtiva(r.raw) && temSpec(r.raw) && <span title="Tem especificações do componente" style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#dbeafe", color: "#1d4ed8", marginRight: 4 }}>📋 Ficha</span>}
+                        {specAtiva(r.raw) && temSpec(r.raw) && <span title="Tem especificações do componente" style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#dbeafe", color: "#1d4ed8", marginRight: 4 }}>📋 Ficha{compsDe(r.raw).filter((c) => !compVazio(c)).length > 1 ? ` ×${compsDe(r.raw).filter((c) => !compVazio(c)).length}` : ""}</span>}
                         {q.total > 0 && <span title={q.atras ? `${q.atras} ação(ões) atrasada(s)` : "Plano de ação"} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: q.atras ? "#fee2e2" : q.ok === q.total ? "#d1fae5" : "#fef3c7", color: q.atras ? "#b91c1c" : q.ok === q.total ? "#047857" : "#b45309" }}>✅ {q.ok}/{q.total}{q.atras ? " ⚠" : ""}</span>}
                         {!r.material && !(specAtiva(r.raw) && temSpec(r.raw)) && !q.total && <span className="g-muted">—</span>}
                       </td>
