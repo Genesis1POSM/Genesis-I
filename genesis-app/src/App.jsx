@@ -7133,37 +7133,46 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       </div>
     );
     if (vf.modo === "doc") {
-      const docs = base.filter((r) => r.cats.includes("Docagem"));
-      const JAN = [["Porto", "#0d9488"], ["Parada Técnica", "#d97706"], ["Em Operação", "#2563eb"], ["Docagem", "#7c3aed"], ["Aguardando Material", "#ca8a04"], ["Sem decisão", "#94a3b8"]];
-      const dentro = (j) => docs.filter((r) => decsR(r).includes(j));
-      const fora = docs.filter((r) => !decsR(r).some((d) => ["Porto", "Parada Técnica", "Em Operação"].includes(d)));
-      const podem = docs.filter((r) => decsR(r).some((d) => ["Porto", "Parada Técnica", "Em Operação"].includes(d)));
+      const todosDoc = vf.docTodas;
+      const univ = todosDoc ? base : base.filter((r) => r.cats.includes("Docagem"));
+      const temP = (r) => r.decs.includes("Porto"), temPT = (r) => r.decs.includes("Parada Técnica");
+      const G = [
+        ["Porto", "só Porto", "#0d9488", univ.filter((r) => temP(r) && !temPT(r))],
+        ["Parada Técnica", "só Parada Técnica", "#d97706", univ.filter((r) => !temP(r) && temPT(r))],
+        ["Porto + Parada Técnica", "pode ser em qualquer uma das duas", "#7c3aed", univ.filter((r) => temP(r) && temPT(r))],
+      ];
+      const pode = univ.filter((r) => temP(r) || temPT(r));
       const jSel = vf.janela || "";
-      const lista = jSel === "__fora" ? fora : jSel ? dentro(jSel) : podem;
-      const maxN = Math.max(1, ...JAN.map(([j]) => dentro(j).length));
+      const gSel = G.find((g) => g[0] === jSel);
+      const lista = gSel ? gSel[3] : pode;
+      const maxN = Math.max(1, ...G.map((g) => g[3].length));
       return <>{filtrosV}
         <div className="g-panel">
-          <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 2 }}>⚓ Itens de docagem que podem ser feitos fora do estaleiro</div>
-          <div className="g-muted" style={{ fontSize: 12, marginBottom: 10 }}>Considera os itens em aberto com categoria Docagem. Um item com mais de uma decisão (ex.: Porto + Parada Técnica) conta em cada janela.</div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
-            {[["Total de docagem", docs.length, docs, "#334155", ""], ["Podem sair do estaleiro", podem.length, podem, "#16a34a", ""], ["Sem janela definida", fora.length, fora, "#dc2626", "__fora"]].map(([t, n, l, c, k]) => (
-              <div key={t} onClick={() => setVf((p) => ({ ...p, janela: k === "" && t === "Total de docagem" ? "" : k }))} style={{ flex: "1 1 160px", minWidth: 160, borderLeft: "5px solid " + c, background: "#f8fafc", borderRadius: 8, padding: "8px 12px", cursor: k !== "" || t.startsWith("Podem") ? "pointer" : "default" }}>
-                <div style={{ fontSize: 11.5, color: "#64748b", fontWeight: 700 }}>{t}</div>
-                <div style={{ fontSize: 26, fontWeight: 800, color: c }}>{n}</div>
-                <div style={{ fontSize: 11.5, color: "#64748b" }}>{horas(l)} h estimadas · {docs.length ? Math.round(n / docs.length * 100) : 0}%</div>
-              </div>))}
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 2 }}>
+            <div style={{ fontWeight: 800, fontSize: 14 }}>⚓ O que pode ser feito no Porto ou na Parada Técnica</div>
+            <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+              <button className={"g-btn g-keep" + (!todosDoc ? " primary" : "")} onClick={() => setVf((p) => ({ ...p, docTodas: false }))}>Somente Docagem</button>
+              <button className={"g-btn g-keep" + (todosDoc ? " primary" : "")} onClick={() => setVf((p) => ({ ...p, docTodas: true }))}>Todas as manutenções</button>
+            </span>
           </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-            {JAN.map(([j, c]) => { const l = dentro(j); const cr = l.filter((r) => r.impacto === "Crítico").length; const mat = l.filter((r) => r.material).length; const at = jSel === j;
-              return <div key={j} onClick={() => setVf((p) => ({ ...p, janela: at ? "" : j }))} style={{ flex: "1 1 190px", minWidth: 190, cursor: "pointer", borderRadius: 10, padding: "10px 12px", background: at ? c + "22" : "#fff", border: at ? "2px solid " + c : "1px solid var(--border)" }}>
-                <div style={{ fontWeight: 800, color: c, fontSize: 13 }}>{j}</div>
+          <div className="g-muted" style={{ fontSize: 12, marginBottom: 10 }}>Baseado na coluna <b>Decisão</b> dos itens em aberto: "Porto", "Parada Técnica" ou "Porto + Parada Técnica". {todosDoc ? "Considera todas as categorias." : "Considera só os itens de categoria Docagem."}</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
+            <div onClick={() => setVf((p) => ({ ...p, janela: "" }))} style={{ flex: "1 1 190px", borderLeft: "5px solid #16a34a", background: !jSel ? "#16a34a18" : "#f8fafc", borderRadius: 8, padding: "8px 12px", cursor: "pointer" }}>
+              <div style={{ fontSize: 11.5, color: "#64748b", fontWeight: 700 }}>Pode ser feito no Porto ou Parada</div>
+              <div style={{ fontSize: 28, fontWeight: 800, color: "#16a34a" }}>{pode.length}</div>
+              <div style={{ fontSize: 11.5, color: "#64748b" }}>{horas(pode)} h · {pode.filter((r) => r.impacto === "Crítico").length} crítico(s) · de {univ.length} itens</div>
+            </div>
+            {G.map(([nome, sub, c, l]) => { const at = jSel === nome; const mat = l.filter((r) => r.material).length;
+              return <div key={nome} onClick={() => setVf((p) => ({ ...p, janela: at ? "" : nome }))} style={{ flex: "1 1 190px", cursor: "pointer", borderRadius: 10, padding: "8px 12px", background: at ? c + "22" : "#fff", border: at ? "2px solid " + c : "1px solid var(--border)" }}>
+                <div style={{ fontWeight: 800, color: c, fontSize: 13 }}>{nome}</div>
+                <div style={{ fontSize: 11, color: "#64748b" }}>{sub}</div>
                 <div style={{ fontSize: 28, fontWeight: 800 }}>{l.length}</div>
                 <div style={{ height: 6, borderRadius: 4, background: "#e5e7eb", margin: "4px 0 6px" }}><div style={{ height: 6, borderRadius: 4, width: (l.length / maxN * 100) + "%", background: c }} /></div>
-                <div style={{ fontSize: 11.5, color: "#475569" }}>{horas(l)} h · {cr} crítico(s) · {mat} c/ material</div>
+                <div style={{ fontSize: 11.5, color: "#475569" }}>{horas(l)} h · {l.filter((r) => r.impacto === "Crítico").length} crítico(s) · {mat} c/ material</div>
               </div>; })}
           </div>
         </div>
-        <div className="g-panel"><b>{jSel === "__fora" ? "Sem janela definida (precisam de decisão)" : jSel ? "Docagem em: " + jSel : "Todos os itens de docagem que podem sair do estaleiro"}</b> <span className="g-muted">· {lista.length} itens · {horas(lista)} h</span>
+        <div className="g-panel"><b>{gSel ? gSel[0] : "Porto ou Parada Técnica (todos)"}</b> <span className="g-muted">· {lista.length} itens · {horas(lista)} h</span>
           <table className="g-table" style={{ marginTop: 6 }}><thead><tr><th>Manutenção</th><th>Origem</th><th>Decisão</th><th>Impacto</th><th>Área</th><th>Duração (h)</th><th>Material</th><th>Etapa</th><th>Port Call</th></tr></thead><tbody>
             {lista.map((r) => <tr key={r.key} className="tbl-row" style={{ cursor: "pointer" }} onClick={() => setSel(r.key)}><td style={{ whiteSpace: "normal" }}><b>{r.nome}</b></td><td>{r.origem}</td><td style={{ whiteSpace: "normal" }}>{r.decs.join(" + ") || "—"}</td><td>{r.impacto && r.impacto !== "—" ? r.impacto : "—"}</td><td style={{ whiteSpace: "normal" }}>{r.area || "—"}</td><td>{Math.round(Number(durEfH(r.decs, r.duracaoH)) || 0)}</td><td>{r.material ? "Sim" : "Não"}</td><td>{etapaDe(r)}</td><td style={{ whiteSpace: "normal" }}>{pcTxt(r) || "—"}</td></tr>)}
           </tbody></table></div>
