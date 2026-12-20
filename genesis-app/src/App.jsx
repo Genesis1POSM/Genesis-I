@@ -6142,7 +6142,8 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
         json0.forEach((row) => {
           const nome = g(row, "Manutenção"), idv = g(row, "ID (não alterar)", "ID");
           const chaves = [idv && "i:" + idv, nome && "n:" + nn(nome)].filter(Boolean);
-          const prim = chaves.map((k) => primeiras.get(k)).find(Boolean);
+          /* com ID, só junta pelo ID (itens diferentes podem ter o mesmo nome); sem ID, junta pelo nome */
+          const prim = (idv ? [primeiras.get("i:" + idv)] : [primeiras.get("n:" + nn(nome))]).find(Boolean);
           if (prim) { const c = compLinha(row); if (!compVazio(c)) { (prim.__extras = prim.__extras || []).push(c); return; } }
           else chaves.forEach((k) => primeiras.set(k, row));
           json.push(row);
