@@ -6627,6 +6627,18 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     set(r, { vinculo: "", vinculoRem: gidAnt });
     if (resto.length === 1) set(resto[0], { vinculo: "", vinculoRem: gidAnt });
   };
+  /* desvincular vários de uma vez: tira só os selecionados; se sobrar 1 item sozinho no grupo, ele também é solto */
+  const desvincularLote = (lista) => {
+    const chaves = new Set(lista.map((r) => r.key));
+    const grupos = new Set(lista.map((r) => (r.raw || {}).vinculo).filter(Boolean));
+    grupos.forEach((g) => {
+      const todos = rows.filter((x) => (x.raw || {}).vinculo === g);
+      const restam = todos.filter((x) => !chaves.has(x.key));
+      todos.filter((x) => chaves.has(x.key)).forEach((x) => set(x, { vinculo: "", vinculoRem: g }));
+      if (restam.length === 1) set(restam[0], { vinculo: "", vinculoRem: g });
+    });
+  };
+  const setFichaLote = (modo) => emLote((r) => set(r, { spec: { ...specDe(r.raw), ativo: modo === "pendente" } }));
   const setStatusG = (r, st) => membrosDe(r).forEach((x) => set(x, st === "Concluído" ? { status: st, baixaEm: todayISO() } : { status: st }));
   const etapaDe = (r) => (r.status === "Concluído" ? "Concluído" : r.status === "Cancelado" ? "Cancelado" : principalG(r).execs.length ? "Programado" : (r.decs.length || principalG(r).decs.length) ? "Para programar" : "Para analisar");
   const ETAPA_COR = { "Para analisar": ["#fee9c9", "#9a6200"], "Para programar": ["#e4dcfa", "#5b21b6"], "Programado": ["#d6f1e0", "#166534"], "Concluído": ["#e2e8f0", "#475569"], "Cancelado": ["#f1f5f9", "#94a3b8"] };
@@ -6815,7 +6827,8 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
         <button className="g-btn g-keep" disabled={apsVazio} onClick={() => aplicarMaterialLote("substituir")} title="Troca a lista de aprovadores pelos informados">Aplicar substituindo aprovadores</button>
       </div>}
       <button className="g-btn g-keep" disabled={selecionados.length < 2} title="Marca os itens selecionados como o MESMO trabalho (ex.: TM Master = DNV = Main Deck)" onClick={() => vincular(selecionados)}>🔗 Vincular</button>
-      {selecionados.some((r) => (r.raw || {}).vinculo) && <button className="g-btn g-keep" onClick={() => selecionados.forEach((r) => desvincular(r))}>Desvincular</button>}
+      {selecionados.some((r) => (r.raw || {}).vinculo) && <button className="g-btn g-keep" title="Tira o vínculo só dos itens selecionados (os demais do grupo continuam vinculados)" onClick={() => desvincularLote(selecionados)}>Desvincular selecionados</button>}
+      <select style={inp} value="" onChange={(e) => { if (e.target.value) setFichaLote(e.target.value); }} title="Define se os itens selecionados precisam de ficha de componente (os dados já preenchidos são mantidos)"><option value="">Ficha de componente…</option><option value="pendente">📋 Ficha pendente</option><option value="sem">✔ Sem necessidade de ficha</option></select>
       <button className="g-btn g-keep" onClick={() => { if (window.confirm(`Dar baixa em ${selecionados.length} item(ns)?`)) emLote((r) => set(r, { status: "Concluído", baixaEm: todayISO() })); }}>✓ Dar baixa</button>
       <button className="g-btn g-keep danger" onClick={() => {
         if (!window.confirm(`Excluir ${selecionados.length} item(ns)?`)) return;
