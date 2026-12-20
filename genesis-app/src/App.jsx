@@ -6619,6 +6619,11 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     const vs = [...new Set(lista.map((r) => (r.raw || {}).vinculo).filter(Boolean))];
     const gid = vs[0] || uid("LK");
     const todos = [...lista, ...rows.filter((x) => vs.includes((x.raw || {}).vinculo))];
+    /* regra: um vínculo liga origens DIFERENTES — nunca dois itens da mesma origem no mesmo grupo */
+    const uniq = new Map(); todos.forEach((x) => uniq.set(x.key, x));
+    const porOrig = {}; uniq.forEach((x) => { (porOrig[x.origem] = porOrig[x.origem] || []).push(x.nome); });
+    const rep = Object.entries(porOrig).filter(([, n]) => n.length > 1);
+    if (rep.length) { window.alert("Não é possível vincular: um vínculo só pode ter UM item de cada origem.\n\nRepetido(s): " + rep.map(([o, n]) => o + " (" + n.length + ")").join(", ")); return; }
     const vistos = new Set(); todos.forEach((r) => { if (vistos.has(r.key)) return; vistos.add(r.key); set(r, { vinculo: gid, vinculoRem: "" }); });
   };
   const desvincular = (r) => {
@@ -6954,7 +6959,8 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     comp.forEach((keys) => {
       const membros = rows.filter((r) => keys.includes(r.key) || ((r.raw || {}).vinculo && rows.some((q) => keys.includes(q.key) && (q.raw || {}).vinculo === (r.raw || {}).vinculo)));
       const gid = membros.map((r) => (r.raw || {}).vinculo).find(Boolean) || uid("LK");
-      membros.forEach((r) => set(r, { vinculo: gid, vinculoRem: "" }));
+      const vistos = new Set(); /* um item por origem: repetidos ficam fora do grupo */
+      membros.filter((r) => { if (vistos.has(r.origem)) return false; vistos.add(r.origem); return true; }).forEach((r) => set(r, { vinculo: gid, vinculoRem: "" }));
     });
     setSug(null);
   };
