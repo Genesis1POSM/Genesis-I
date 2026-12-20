@@ -6876,7 +6876,8 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
                         {r.material && <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#fff3d6", color: "#9a6200", marginRight: 4 }}>Material</span>}
                         {specAtiva(r.raw) && temSpec(r.raw) && <span title="Tem especificações do componente" style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#dbeafe", color: "#1d4ed8", marginRight: 4 }}>📋 Ficha{compsDe(r.raw).filter((c) => !compVazio(c)).length > 1 ? ` ×${compsDe(r.raw).filter((c) => !compVazio(c)).length}` : ""}</span>}
                         {q.total > 0 && <span title={q.atras ? `${q.atras} ação(ões) atrasada(s)` : "Plano de ação"} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: q.atras ? "#fee2e2" : q.ok === q.total ? "#d1fae5" : "#fef3c7", color: q.atras ? "#b91c1c" : q.ok === q.total ? "#047857" : "#b45309" }}>✅ {q.ok}/{q.total}{q.atras ? " ⚠" : ""}</span>}
-                        {!r.material && !(specAtiva(r.raw) && temSpec(r.raw)) && !q.total && <span className="g-muted">—</span>}
+                        {specAtiva(r.raw) && !temSpec(r.raw) && <span title="Marcado como necessário, mas a ficha ainda não foi preenchida" style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#fef3c7", color: "#b45309", marginRight: 4 }}>📋 Ficha pendente</span>}
+                        {!specAtiva(r.raw) && <span title="Este item não precisa de especificações do componente" style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#d1fae5", color: "#047857", marginRight: 4 }}>✔ Sem ficha necessária</span>}
                       </td>
                       <td>{r.status}</td>
                     </tr>
