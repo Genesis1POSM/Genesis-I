@@ -7124,7 +7124,6 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     const filtrosV = (
       <div className="g-panel" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
         <button className={"g-btn g-keep" + (vf.modo === "matriz" ? " primary" : "")} onClick={() => setVf((p) => ({ ...p, modo: "matriz" }))}>Matriz</button>
-        <button className={"g-btn g-keep" + (vf.modo === "pront" ? " primary" : "")} onClick={() => setVf((p) => ({ ...p, modo: "pront" }))}>Prontidão e janelas</button>
         <button className={"g-btn g-keep" + (vf.modo === "doc" ? " primary" : "")} onClick={() => setVf((p) => ({ ...p, modo: "doc" }))}>⚓ Docagem × Janela</button>
         <div className="g-field" style={{ margin: 0 }}><label>Área</label><MultiSelectStatus options={areasOp} selected={vf.areas} onChange={(v) => setVf((p) => ({ ...p, areas: v }))} /></div>
         <div className="g-field" style={{ margin: 0 }}><label>Origem</label><MultiSelectStatus options={FUNIL_ORIGENS} selected={vf.origens} onChange={(v) => setVf((p) => ({ ...p, origens: v }))} /></div>
@@ -7174,7 +7173,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           </tbody></table></div>
         {drawer}</>;
     }
-    if (vf.modo === "matriz") {
+    if (vf.modo !== "doc") {
       return <>{filtrosV}
         <div className="g-panel" style={{ overflowX: "auto" }}>
           <div style={{ display: "grid", gridTemplateColumns: `130px repeat(${DECS.length}, minmax(120px,1fr)) 70px`, gap: 6 }}>
@@ -7245,7 +7244,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
 function PlanejamentoView({ setPortCallMeta, workPackages, updWp, materials, setReportFn, setExportXlsxFn, allPortCallDates, portCallLabel, addWpOnDate,
   planningItems, updPlan, remPlan, addPlanningItem, newRowId, handleImportPlanejamento,
   docagemItems, updDocagem, remDocagem, addDocagemItem, handleImportDocagem, planosBordo, setPlanosBordo, planSubTab: planSubTabProp, setPlanSubTab, setPlanningItems, setDocagemItems, tmDue, tmHistory, tmFailures, reparoItens, portCallMeta, portcallReqs, setPortcallReqs, soDocagem }) {
-  const planSubTab = soDocagem ? "docagem" : planSubTabProp;
+  const planSubTab = soDocagem ? "docagem" : (planSubTabProp === "docagemcat" ? "funil" : planSubTabProp);
   const [funilStage, setFunilStage] = useState("mapa");
   const [showPast, setShowPast] = useState(false);
   const [expandedCard, setExpandedCard] = useState(null);
@@ -7444,7 +7443,6 @@ function PlanejamentoView({ setPortCallMeta, workPackages, updWp, materials, set
         <button className={planSubTab === "funil" && !["crono", "visao", "gantt"].includes(funilStage) ? "active" : ""} onClick={() => { setReportFn(null); setExportXlsxFn(null); setPlanSubTab("funil"); setFunilStage("mapa"); }}>Mapeamento</button>
         <button className={planSubTab === "funil" && funilStage === "visao" ? "active" : ""} onClick={() => { setReportFn(null); setExportXlsxFn(null); setPlanSubTab("funil"); setFunilStage("visao"); }}>Visão Categoria × Decisão</button>
         <button className={planSubTab === "funil" && (funilStage === "crono" || funilStage === "gantt") ? "active" : ""} onClick={() => { setReportFn(null); setExportXlsxFn(null); setPlanSubTab("funil"); setFunilStage("gantt"); }}>Cronograma</button>
-        <button className={planSubTab === "docagemcat" ? "active" : ""} onClick={() => { setReportFn(null); setExportXlsxFn(null); setPlanSubTab("docagemcat"); }}>Docagem</button>
       </div>
 
       {planSubTab === "funil" || planSubTab === "docagemcat" ? (
