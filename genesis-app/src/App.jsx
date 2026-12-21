@@ -6382,6 +6382,13 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   const secundarioG = (r) => principalG(r).key !== r.key;
   const origensG = (r) => [...new Set([r.origem, ...membrosG(r).map((x) => x.origem)])];
   const setExecs = (r, fn) => (r.src === "M" ? setPlanningItems : setDocagemItems)((arr) => arr.map((x) => (x.id === r.id ? { ...x, execucoes: fn(execsDe(x)) } : x)));
+  /* início = início do Port Call · fim = início + duração (horas). Execuções ajustadas à mão ou já ligadas a um Serviço não são mexidas. */
+  useEffect(() => {
+    const ajusta = (arr) => { let mudou = false; const novo = arr.map((it) => { if (!Array.isArray(it.execucoes) || !it.execucoes.length) return it; const dur = durEfH(normDecs(it.decisao), it.duracaoH); let m = false; const ex = it.execucoes.map((e) => { if (!e.pc || e.manual || e.serviceId) return e; const ini = funilIni(e.pc, portCallMeta); const fim = funilSomaH(ini, dur); if (e.ini === ini && e.fim === fim) return e; m = true; return { ...e, ini, fim }; }); if (!m) return it; mudou = true; return { ...it, execucoes: ex }; }); return mudou ? novo : arr; };
+    const pm = ajusta(planningItems), dm = ajusta(docagemItems);
+    if (pm !== planningItems) setPlanningItems(pm);
+    if (dm !== docagemItems) setDocagemItems(dm);
+  }, [planningItems, docagemItems, portCallMeta]);
   const patchExec = (r, id, patch) => setExecs(r, (list) => list.map((e) => (e.id === id ? { ...e, ...patch } : e)));
   const [dest, setDest] = useState("");
   const [destData, setDestData] = useState("");
@@ -6410,7 +6417,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     const doDia = flat.filter((x) => x.e.pc === pcDia);
     const ordem = Math.max(0, ...doDia.map((x) => Number(x.e.ordem) || 0)) + 1;
     const fimMax = doDia.map((x) => x.e.fim).filter(Boolean).sort().pop();
-    const ini = fimMax || funilIni(pcDia, portCallMeta);
+    const ini = funilIni(pcDia, portCallMeta); /* início = início do Port Call; fim = início + horas */
     setExecs(r, (list) => [...list, { id: uid("EX"), pc: pcDia, ini, fim: funilSomaH(ini, durEfH(r.decs, r.duracaoH)), ordem, pct: 0, conf: false, serviceId: null }]);
   };
   const levarTodos = () => {
@@ -6419,7 +6426,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     let o = Math.max(0, ...doDia.map((x) => Number(x.e.ordem) || 0)) + 1;
     let cur = doDia.map((x) => x.e.fim).filter(Boolean).sort().pop() || funilIni(destPc, portCallMeta);
     candid.filter((r) => r.execs.length === 0).forEach((r) => {
-      const ini = cur; const fim = funilSomaH(ini, durEfH(r.decs, r.duracaoH));
+      const ini = funilIni(destPc, portCallMeta); const fim = funilSomaH(ini, durEfH(r.decs, r.duracaoH));
       setExecs(r, (list) => [...list, { id: uid("EX"), pc: destPc, ini, fim, ordem: o++, pct: 0, conf: false, serviceId: null }]);
       cur = fim;
     });
@@ -6506,8 +6513,8 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
                     <td style={{ whiteSpace: "nowrap" }}><span className="g-btn ghost" title="Subir" onClick={() => moverExec(itens, i, -1)}>▲</span><span className="g-btn ghost" title="Descer" onClick={() => moverExec(itens, i, 1)}>▼</span></td>
                     <td><b>{i + 1}. {r.nome}</b><div className="g-muted" style={{ fontSize: 11 }}>{origensG(r).join(" + ")} · {r.area || "—"}{r.execs.length > 1 ? ` · ${r.execs.length} Port Calls` : ""}{r.decs.map((d) => <span key={d}> · <b style={{ color: FUNIL_DEC_COR[d] }}>{d}</b></span>)}</div></td>
                     <td><input style={inp} value={r.empresa} onChange={(ev) => set(r, { empresa: ev.target.value })} /></td>
-                    <td><BufInput style={inp} type="datetime-local" value={e.ini || ""} onChange={(ev) => patchExec(r, e.id, { ini: ev.target.value })} /></td>
-                    <td><BufInput style={{ ...inp, borderColor: fora || invalido ? "var(--crit)" : undefined }} type="datetime-local" value={e.fim || ""} onChange={(ev) => patchExec(r, e.id, { fim: ev.target.value })} />{fora && <div style={{ color: "var(--crit)", fontSize: 10.5 }}>passa da janela do Port Call</div>}{invalido && <div style={{ color: "var(--crit)", fontSize: 10.5 }}>fim antes do início</div>}</td>
+                    <td><BufInput style={inp} type="datetime-local" value={e.ini || ""} onChange={(ev) => patchExec(r, e.id, { ini: ev.target.value, manual: true })} /></td>
+                    <td><BufInput style={{ ...inp, borderColor: fora || invalido ? "var(--crit)" : undefined }} type="datetime-local" value={e.fim || ""} onChange={(ev) => patchExec(r, e.id, { fim: ev.target.value, manual: true })} />{fora && <div style={{ color: "var(--crit)", fontSize: 10.5 }}>passa da janela do Port Call</div>}{invalido && <div style={{ color: "var(--crit)", fontSize: 10.5 }}>fim antes do início</div>}</td>
                     <td><input style={{ ...inp, textAlign: "center", fontWeight: 700 }} type="number" min="0" max="100" step="5" value={e.pct === 0 || e.pct ? e.pct : ""} placeholder="0" onChange={(ev) => patchExec(r, e.id, { pct: ev.target.value === "" ? 0 : Math.max(0, Math.min(100, Number(ev.target.value))) })} /></td>
                     <td style={{ whiteSpace: "normal" }}>
                       <div style={{ height: 8, background: "rgba(0,0,0,.08)", borderRadius: 99, overflow: "hidden" }}><div style={{ width: `${acBar}%`, height: "100%", background: ac > 100 ? "var(--crit)" : "linear-gradient(90deg,#3B82F6,#22C55E)" }} /></div>
@@ -6695,7 +6702,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     const doDia = flatTodos.filter((x) => x.e.pc === pcDia);
     const ordem = Math.max(0, ...doDia.map((x) => Number(x.e.ordem) || 0)) + 1;
     const fimMax = doDia.map((x) => x.e.fim).filter(Boolean).sort().pop();
-    const ini = fimMax || funilIni(pcDia, portCallMeta);
+    const ini = funilIni(pcDia, portCallMeta);
     const nova = { id: uid("EX"), pc: pcDia, ini, fim: funilSomaH(ini, durEfH(r.decs, r.duracaoH)), ordem, pct: 0, conf: false, serviceId: null };
     if (r.src === "V") set(r, { execucoes: [...r.execs, nova] });
     else setExecs(r, (list) => [...list, nova]);
