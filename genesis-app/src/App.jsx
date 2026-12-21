@@ -6769,11 +6769,16 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           </select>
           <div style={{ borderTop: "1px solid var(--border)", margin: "10px 0 8px", paddingTop: 8, fontWeight: 700, fontSize: 12 }}>Análise</div>
           {fld("Decisão (onde será feito)", <ChipsLista valores={r.decs} opcoes={FUNIL_DECISOES} cores={FUNIL_DEC_COR} vazio placeholder="— escolher decisão —" onChange={(v) => set(r, { decisao: v })} />)}
-          <div style={{ display: "flex", gap: 8 }}>{fld("Duração estimada", (
-            r.decs.includes("Em Operação")
-          ? <div style={{ display: "flex", alignItems: "center", gap: 4 }}><input style={inp} type="number" min="1" step="1" title="Em Operação: duração em dias (padrão 14)" value={Number(r.duracaoH) > 0 ? Math.round(Number(r.duracaoH) / 24 * 100) / 100 : 14} onChange={(e) => set(r, { duracaoH: e.target.value === "" ? "" : Number(e.target.value) * 24 })} /><span style={{ fontSize: 10.5 }}>dias</span></div>
-          : <input style={inp} type="number" min="0" step="0.5" value={r.duracaoH} onChange={(e) => set(r, { duracaoH: e.target.value })} />
-          ), { width: 130 })}{fld("Análise / observação", <input style={inp} value={r.analise} onChange={(e) => set(r, { analise: e.target.value })} />, { flex: 1 })}</div>
+          <div style={{ display: "flex", gap: 8 }}>{fld("Duração estimada", (() => {
+            const un = w.duracaoUn || (r.decs.includes("Em Operação") ? "d" : "h");
+            const emOp = r.decs.includes("Em Operação");
+            const h = Number(r.duracaoH) || 0;
+            const val = un === "d" ? (h > 0 ? Math.round(h / 24 * 100) / 100 : (emOp ? 14 : "")) : (r.duracaoH === 0 ? "" : r.duracaoH);
+            return <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+              <input style={{ ...inp, minWidth: 60 }} type="number" min="0" step={un === "d" ? "0.5" : "0.5"} title="Duração prevista no Port Call" value={val} onChange={(e) => set(r, { duracaoH: e.target.value === "" ? "" : un === "d" ? Number(e.target.value) * 24 : e.target.value })} />
+              <select style={{ ...inp, width: 74 }} value={un} onChange={(e) => set(r, { duracaoUn: e.target.value })}><option value="h">horas</option><option value="d">dias</option></select>
+            </div>;
+          })(), { width: 190 })}{fld("Análise / observação", <input style={inp} value={r.analise} onChange={(e) => set(r, { analise: e.target.value })} />, { flex: 1 })}</div>
           <div style={{ borderTop: "1px solid var(--border)", margin: "10px 0 8px", paddingTop: 8, fontWeight: 700, fontSize: 12 }}>Programação (Port Call)</div>
           {secundarioG(r) && <div className="g-muted" style={{ fontSize: 11.5, marginBottom: 4 }}>🔗 Programado junto com <b>{principalG(r).nome}</b> ({principalG(r).origem}) — é o mesmo trabalho, entra uma vez só no Port Call.</div>}
           {principalG(r).execs.map((e) => <div key={e.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "rgba(34,197,94,.08)", border: "1px solid var(--border)", borderRadius: 6, padding: "4px 8px", marginBottom: 4, fontSize: 12 }}><span>📅 <b>{e.pc ? portCallLabel(e.pc) : "—"}</b>{e.conf ? " · em Serviços" : ""} · {Number(e.pct) || 0}%</span>{principalG(r).src !== "V" && <span className="g-btn ghost danger" title="Tirar do Port Call" onClick={() => tirarExec(principalG(r), e)}>×</span>}</div>)}
