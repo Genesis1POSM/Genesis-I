@@ -5940,7 +5940,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
         "Manutenção": r.nome, "Origem": r.origem, "Categoria": (r.cats || []).join(", "), "Área / localização": r.area || "", "Empresa": r.empresa || "", "Plano de ação": r.plano || "",
         "Impacto": r.impacto === "—" ? "" : r.impacto, "Material?": r.material ? "Sim" : "Não",
         "GEN": w.matGnsi || "", "Criação GEN": br(w.matGnsiData), "RC": w.matRc || "", "Criação RC": br(w.matRcData), "PO": r.po || "", "Criação PO": br(w.matPoData),
-        "Aprovadores (nome)": ap.map((a) => a.nome || "").join("; "), "Data aprovação": ap.map((a) => br(a.data)).join("; "), "Vínculo": w.vinculo || "", "Status": r.status || "", "Decisão": (r.decs || []).join(" + "), "Duração (h)": r.duracaoH || "", "Tem especificações": specAtiva(w) ? "Sim" : "Não",
+        "Aprovadores (nome)": ap.map((a) => a.nome || "").join("; "), "Data aprovação": ap.map((a) => br(a.data)).join("; "), "Vínculo": w.vinculo || "", "Status": r.status || "", "Decisão": (r.decs || []).join(" + "), "Duração (h)": r.duracaoH || "", "Serviço: em contrato?": w.svcContrato || "", "Serviço: RC": w.svcRc || "", "Serviço: Criação RC": br(w.svcRcData), "Serviço: MD enviada?": w.svcMd || "", "Serviço: Data MD": br(w.svcMdData), "Serviço: Empresa": w.svcEmpresa || "", "Serviço: Condicionado ao material?": w.svcCond ? "Sim" : "", "Serviço: Observação": w.svcObs || "", "Tem especificações": specAtiva(w) ? "Sim" : "Não",
         ...specCols(cmps[0]), "ID (não alterar)": r.src === "V" ? r.refKey : r.id,
       };
       return [main, ...cmps.slice(1).map((c) => ({ "Manutenção": r.nome, ...specCols(c), "ID (não alterar)": main["ID (não alterar)"] }))];
@@ -6084,7 +6084,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   const enter = (e) => { if (e.key === "Enter") adicionar(); };
   const porOrigem = FUNIL_ORIGENS.map((o) => ({ o, n: abertos.filter((r) => r.origem === o).length })).filter((x) => x.n);
 
-  const MAPA_COLS = ["Manutenção", "Origem", "Categoria", "Área / localização", "Empresa", "Plano de ação", "Impacto", "Material?", "GEN", "Criação GEN", "RC", "Criação RC", "PO", "Criação PO", "Aprovadores (nome)", "Data aprovação", "Vínculo", "Status", "Decisão", "Duração (h)", "Tem especificações", ...SPEC_CAMPOS.map(([, l]) => "Espec.: " + l), "Espec.: Observações técnicas", "Espec.: Anexos"];
+  const MAPA_COLS = ["Manutenção", "Origem", "Categoria", "Área / localização", "Empresa", "Plano de ação", "Impacto", "Material?", "GEN", "Criação GEN", "RC", "Criação RC", "PO", "Criação PO", "Aprovadores (nome)", "Data aprovação", "Vínculo", "Status", "Decisão", "Duração (h)", "Serviço: em contrato?", "Serviço: RC", "Serviço: Criação RC", "Serviço: MD enviada?", "Serviço: Data MD", "Serviço: Empresa", "Serviço: Condicionado ao material?", "Serviço: Observação", "Tem especificações", ...SPEC_CAMPOS.map(([, l]) => "Espec.: " + l), "Espec.: Observações técnicas", "Espec.: Anexos"];
   const instrucoesMapa = (exportada) => [
       ["Coluna", "Valores aceitos"],
       ["Manutenção", "Obrigatório. Itens que já existem (mesmo ID ou mesmo nome) são ATUALIZADOS com o que estiver na planilha. Para trocar o nome de um item existente, mantenha a coluna ID (não alterar) do arquivo exportado."],
@@ -6101,6 +6101,12 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       ["Status", PLAN_STATUS.join(" / ")],
       ["Decisão", FUNIL_DECISOES.join(" / ") + " (mais de uma separadas por + ou vírgula). Vazio = não altera."],
       ["Duração (h)", "Número de horas estimadas"],
+      ["Serviço: em contrato?", "Sim / Não — para itens SEM material (serviço): a empresa que vai executar já está em contrato?"],
+      ["Serviço: RC / Criação RC", "Só quando NÃO há contrato: número da RC e a data em que foi criada (dd/mm/aaaa)"],
+      ["Serviço: MD enviada? / Data MD", "Sim / Não e a data do envio da MD (dd/mm/aaaa)"],
+      ["Serviço: Empresa", "Empresa indicada/acionada para o serviço"],
+      ["Serviço: Condicionado ao material?", "Sim = o serviço só pode ser feito quando o material chegar"],
+      ["Serviço: Observação", "Texto livre (ex.: aguardando chegada do GEN 1234 para iniciar)"],
       ["Tem especificações", "Sim / Não — abre ou esconde o bloco de especificações do item"],
       ["Espec.: Componente, TAG, Fabricante, Modelo, Nº de série, Part number, Capacidade, Pressão, Potência, Peso, Horas, Observações técnicas", "Texto livre. Se preencher algum, o item passa a ter especificações."],
       ["Mais de um componente no mesmo item", "Ex.: o equipamento e o conversor dele. Repita a linha do item (mesmo ID ou mesmo nome em Manutenção) e preencha SÓ as colunas \"Espec.\" na linha de baixo — cada linha extra vira um componente. Não precisa repetir as outras colunas."],
@@ -6169,6 +6175,16 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           const dur = Number(String(g(row, "Duração (h)")).replace(",", "."));
           const aprovs = (() => { const ns = g(row, "Aprovadores (nome)", "Aprovadores").split(/[;\n]/).map((x) => x.trim()); const ds = g(row, "Data aprovação").split(/[;\n]/).map((x) => dtIso(x.trim())); const n = Math.max(ns.filter(Boolean).length ? ns.length : 0, ds.filter(Boolean).length ? ds.length : 0); return Array.from({ length: n }, (_, k) => ({ nome: ns[k] || "", data: ds[k] || "" })); })();
           const mx = { matGnsi: g(row, "GEN", "GNSI"), matGnsiData: dtIso(g(row, "Criação GEN", "Criação GNSI")), matRc: g(row, "RC"), matRcData: dtIso(g(row, "Criação RC")), matPoData: dtIso(g(row, "Criação PO")), matAprovs: aprovs, vinculo: g(row, "Vínculo", "Vinculo") };
+          const sn = (c) => { const v = nn(g(row, c)); return v ? (["sim", "s", "yes"].includes(v) ? "Sim" : ["nao", "não", "n", "no"].includes(v) ? "Não" : "") : ""; };
+          const svc = {};
+          if (tem(row, "Serviço: em contrato?")) svc.svcContrato = sn("Serviço: em contrato?");
+          if (tem(row, "Serviço: RC")) svc.svcRc = g(row, "Serviço: RC");
+          if (tem(row, "Serviço: Criação RC")) svc.svcRcData = dtIso(g(row, "Serviço: Criação RC"));
+          if (tem(row, "Serviço: MD enviada?")) svc.svcMd = sn("Serviço: MD enviada?");
+          if (tem(row, "Serviço: Data MD")) svc.svcMdData = dtIso(g(row, "Serviço: Data MD"));
+          if (tem(row, "Serviço: Empresa")) svc.svcEmpresa = g(row, "Serviço: Empresa");
+          if (tem(row, "Serviço: Condicionado ao material?")) svc.svcCond = sn("Serviço: Condicionado ao material?") === "Sim";
+          if (tem(row, "Serviço: Observação")) svc.svcObs = g(row, "Serviço: Observação");
           const poV = g(row, "PO"); const matTxt = nn(g(row, "Material?", "Precisa de material"));
           const temMatDados = !!(mx.matGnsi || mx.matRc || poV);
           const mat = matTxt ? ["sim", "s", "yes"].includes(matTxt) : temMatDados;
@@ -6197,6 +6213,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
             if (tem(row, "Aprovadores (nome)", "Aprovadores", "Data aprovação")) G.matAprovs = aprovs;
             if (tem(row, "Decisão", "Decisao")) G.decisao = lerDec(row);
             if (tem(row, "Duração (h)") && g(row, "Duração (h)") !== "") { const dd = Number(String(g(row, "Duração (h)")).replace(",", ".")); if (dd > 0) G.duracaoH = dd; }
+            if (Object.keys(svc).length) G.svc = svc;
             { const sp = lerSpec(row, specDe(ex.x)); if (sp) G.spec = sp; }
             if (tem(row, "Vínculo", "Vinculo") && !(mx.vinculo && ex.x.vinculoRem && ex.x.vinculoRem === mx.vinculo)) G.vinculo = mx.vinculo; /* vínculo desfeito de propósito não volta com a planilha */
             upd.set(key, { k: ex.k, x: ex.x, G });
@@ -6206,14 +6223,14 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           if (vir) { if (vistosV.has(vir.refKey)) { dup++; return; } vistosV.add(vir.refKey); }
           if (vistos.has(nn(nome))) { dup++; return; }
           vistos.add(nn(nome));
-          const base = { nome, ...(categoria.length ? { categoria } : {}), empresa: g(row, "Empresa"), planoAcao: g(row, "Plano de ação"), status, ...(decisao.length ? { decisao } : {}), ...mx, ...(dur > 0 ? { duracaoH: dur } : {}), ...(lerSpec(row, {}) ? { spec: lerSpec(row, {}) } : {}) };
+          const base = { nome, ...(categoria.length ? { categoria } : {}), empresa: g(row, "Empresa"), planoAcao: g(row, "Plano de ação"), status, ...(decisao.length ? { decisao } : {}), ...mx, ...svc, ...(dur > 0 ? { duracaoH: dur } : {}), ...(lerSpec(row, {}) ? { spec: lerSpec(row, {}) } : {}) };
           if (origem === "DNV") novosD.push({ id: uid("DOC"), ...base, localizacao: g(row, "Área / localização"), tipoPeriodo: "", necessitaMaterial: mat, poRelacionada: poV, previsaoExecucao: "", dataConclusao: "", linkedServiceId: null });
           else novosM.push({ id: uid("PLAN"), ...base, ...(vir ? { refKey: vir.refKey, descricaoProblema: vir.desc || vir.info || "" } : {}), origem, departamento: g(row, "Área / localização"), descricaoProblema: "", rc: g(row, "RC"), obs: g(row, "Observação"), precisaMaterial: mat, materialNecessario: g(row, "Material necessário"), poMaterial: poV, impacto: achar(IMPACT_LEVELS, g(row, "Impacto"), "Baixo"), dataExecucao: "", linkedServiceId: null, jobTipo: "", jobNo: "", justificativa: "" });
         });
         /* aplica as alterações nos itens existentes (e muda de lista se a origem passar a/deixar de ser DNV) */
         const aplicar = ({ k, x, G }) => {
           const destino = G.origem ? (G.origem === "DNV" ? "D" : "M") : k;
-          const comum = { ...(G.nome !== undefined ? { nome: G.nome } : {}), ...(G.decisao !== undefined ? { decisao: G.decisao } : {}), ...(G.duracaoH !== undefined ? { duracaoH: G.duracaoH } : {}), ...(G.spec !== undefined ? { spec: G.spec } : {}), ...(G.categoria !== undefined ? { categoria: G.categoria } : {}), ...(G.empresa !== undefined ? { empresa: G.empresa } : {}), ...(G.plano !== undefined ? { planoAcao: G.plano } : {}), ...(G.status ? { status: G.status } : {}), ...(G.matGnsi !== undefined ? { matGnsi: G.matGnsi } : {}), ...(G.matGnsiData !== undefined ? { matGnsiData: G.matGnsiData } : {}), ...(G.matRc !== undefined ? { matRc: G.matRc } : {}), ...(G.matRcData !== undefined ? { matRcData: G.matRcData } : {}), ...(G.matPoData !== undefined ? { matPoData: G.matPoData } : {}), ...(G.matAprovs !== undefined ? { matAprovs: G.matAprovs } : {}), ...(G.vinculo !== undefined ? { vinculo: G.vinculo } : {}) };
+          const comum = { ...(G.nome !== undefined ? { nome: G.nome } : {}), ...(G.decisao !== undefined ? { decisao: G.decisao } : {}), ...(G.duracaoH !== undefined ? { duracaoH: G.duracaoH } : {}), ...(G.spec !== undefined ? { spec: G.spec } : {}), ...(G.categoria !== undefined ? { categoria: G.categoria } : {}), ...(G.empresa !== undefined ? { empresa: G.empresa } : {}), ...(G.plano !== undefined ? { planoAcao: G.plano } : {}), ...(G.status ? { status: G.status } : {}), ...(G.matGnsi !== undefined ? { matGnsi: G.matGnsi } : {}), ...(G.matGnsiData !== undefined ? { matGnsiData: G.matGnsiData } : {}), ...(G.matRc !== undefined ? { matRc: G.matRc } : {}), ...(G.matRcData !== undefined ? { matRcData: G.matRcData } : {}), ...(G.matPoData !== undefined ? { matPoData: G.matPoData } : {}), ...(G.matAprovs !== undefined ? { matAprovs: G.matAprovs } : {}), ...(G.vinculo !== undefined ? { vinculo: G.vinculo } : {}), ...(G.svc || {}) };
           if (destino === "D") return { ...x, ...comum, ...(G.area !== undefined ? { localizacao: G.area } : k === "M" ? { localizacao: x.departamento || "" } : {}), ...(G.mat !== undefined ? { necessitaMaterial: G.mat } : k === "M" ? { necessitaMaterial: !!x.precisaMaterial } : {}), ...(G.po !== undefined ? { poRelacionada: G.po } : k === "M" ? { poRelacionada: x.poMaterial || "" } : {}) };
           return { ...x, ...comum, ...(G.origem ? { origem: G.origem } : k === "D" ? { origem: "Bordo" } : {}), ...(G.area !== undefined ? { departamento: G.area } : k === "D" ? { departamento: x.localizacao || "" } : {}), ...(G.mat !== undefined ? { precisaMaterial: G.mat } : k === "D" ? { precisaMaterial: !!x.necessitaMaterial } : {}), ...(G.po !== undefined ? { poMaterial: G.po } : k === "D" ? { poMaterial: x.poRelacionada || "" } : {}), ...(G.matRc !== undefined ? { rc: G.matRc } : {}), ...(G.impacto ? { impacto: G.impacto } : {}) };
         };
@@ -6766,6 +6783,24 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           </div>
           <div style={{ borderTop: "1px solid var(--border)", margin: "10px 0 8px", paddingTop: 8, fontWeight: 700, fontSize: 12 }}>Material</div>
           {fld("Precisa de material?", <select style={{ ...inp, fontWeight: 700, color: r.material ? "var(--warn)" : undefined }} value={r.material ? "Sim" : "Não"} onChange={(e) => set(r, { material: e.target.value === "Sim" })}><option>Não</option><option>Sim</option></select>, { width: 150 })}
+          <div style={{ background: "rgba(245,158,11,.08)", border: "1px solid #fde68a", borderRadius: 8, padding: "8px 10px", marginBottom: 8 }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}><input type="checkbox" checked={!!w.svcCond} onChange={(e) => set(r, { svcCond: e.target.checked })} /> ⏳ Serviço condicionado à chegada do material</label>
+            {(w.svcCond || w.svcObs) && fld("Observação", <BufInput style={inp} value={w.svcObs || ""} placeholder="ex.: só inicia após chegada do GEN / peças a bordo" onChange={(e) => set(r, { svcObs: e.target.value })} />, { marginTop: 6, marginBottom: 0 })}
+            {!w.svcCond && !w.svcObs && <span className="g-muted" style={{ fontSize: 11 }}> marque para registrar uma observação</span>}
+          </div>
+          {!r.material && <div style={{ background: "rgba(14,165,233,.07)", border: "1px solid #bae6fd", borderRadius: 8, padding: "8px 10px", marginBottom: 8 }}>
+            <div style={{ fontWeight: 700, fontSize: 12, color: "#0369a1", marginBottom: 6 }}>🛠 Serviço (sem material)</div>
+            {fld("Empresa em contrato?", <select style={{ ...inp, fontWeight: 700 }} value={w.svcContrato || ""} onChange={(e) => set(r, { svcContrato: e.target.value })}><option value="">— definir —</option><option>Sim</option><option>Não</option></select>, { width: 200 })}
+            {w.svcContrato === "Não" && <>
+              <div className="g-muted" style={{ fontSize: 11.5, marginBottom: 6 }}>Sem contrato: registre o andamento para conferir com Suprimentos.</div>
+              <div style={{ display: "flex", gap: 8 }}>{campM("RC", w.svcRc, "svcRc")}{campM("Criação RC", w.svcRcData, "svcRcData", "date")}</div>
+              <div style={{ display: "flex", gap: 8 }}>
+                {fld("MD enviado?", <select style={inp} value={w.svcMd || ""} onChange={(e) => set(r, { svcMd: e.target.value })}><option value="">—</option><option>Sim</option><option>Não</option></select>, { width: 120 })}
+                {w.svcMd === "Sim" && campM("Data do envio da MD", w.svcMdData, "svcMdData", "date")}
+              </div>
+              <div style={{ display: "flex", gap: 8 }}>{campM("Empresa", w.svcEmpresa, "svcEmpresa")}</div>
+            </>}
+          </div>}
           {r.material && <>
             <div style={{ display: "flex", gap: 8 }}>{campM("GEN", w.matGnsi, "matGnsi")}{campM("Criação GEN", w.matGnsiData, "matGnsiData", "date")}</div>
             <div style={{ display: "flex", gap: 8 }}>{campM("RC", w.matRc, "matRc")}{campM("Criação RC", w.matRcData, "matRcData", "date")}</div>
@@ -6892,6 +6927,8 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
                       <td style={{ whiteSpace: "normal" }}>{pcTxt(r) || <span className="g-muted">—</span>}</td>
                       <td style={{ whiteSpace: "nowrap" }}>
                         {r.material && <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#fff3d6", color: "#9a6200", marginRight: 4 }}>Material</span>}
+                        {(r.raw || {}).svcCond && <span title={(r.raw || {}).svcObs || "Serviço condicionado à chegada do material"} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#ffedd5", color: "#c2410c", marginRight: 4 }}>⏳ Aguarda material</span>}
+                        {!r.material && (() => { const w2 = r.raw || {}; const c = w2.svcContrato; const pend = c === "Não" && !(w2.svcRc && w2.svcMd === "Sim" && w2.svcEmpresa); const txt = c === "Sim" ? "🛠 Serviço · Contrato" : c === "Não" ? (pend ? "🛠 Serviço · s/ contrato · pendente" : "🛠 Serviço · s/ contrato") : "🛠 Serviço"; return <span title={c === "Não" ? `RC: ${w2.svcRc || "—"} · MD: ${w2.svcMd === "Sim" ? "enviada" + (w2.svcMdData ? " em " + isoBR(w2.svcMdData) : "") : "não enviada"} · Empresa: ${w2.svcEmpresa || "—"}` : "Item sem material = serviço"} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: c === "Não" && pend ? "#fef3c7" : "#e0f2fe", color: c === "Não" && pend ? "#b45309" : "#0369a1", marginRight: 4 }}>{txt}</span>; })()}
                         {specAtiva(r.raw) && temSpec(r.raw) && <span title="Tem especificações do componente" style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#dbeafe", color: "#1d4ed8", marginRight: 4 }}>📋 Ficha{compsDe(r.raw).filter((c) => !compVazio(c)).length > 1 ? ` ×${compsDe(r.raw).filter((c) => !compVazio(c)).length}` : ""}</span>}
                         {q.total > 0 && <span title={q.atras ? `${q.atras} ação(ões) atrasada(s)` : "Plano de ação"} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: q.atras ? "#fee2e2" : q.ok === q.total ? "#d1fae5" : "#fef3c7", color: q.atras ? "#b91c1c" : q.ok === q.total ? "#047857" : "#b45309" }}>✅ {q.ok}/{q.total}{q.atras ? " ⚠" : ""}</span>}
                         {specAtiva(r.raw) && !temSpec(r.raw) && <span title="Marcado como necessário, mas a ficha ainda não foi preenchida" style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#fef3c7", color: "#b45309", marginRight: 4 }}>📋 Ficha pendente</span>}
