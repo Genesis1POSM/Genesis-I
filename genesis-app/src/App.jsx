@@ -5862,6 +5862,15 @@ const FUNIL_ORIGENS = ["Bordo", "TM Master", "Inspeção", "Failure Report", "DN
 const FUNIL_DECISOES = ["Porto", "Em Operação", "Parada Técnica", "Docagem", "Aguardando Material"];
 const FUNIL_DEC_LEGADO = { "Faz no porto": "Porto", "Precisa de parada": "Parada Técnica", "Só docagem": "Docagem", "Aguardando material": "Aguardando Material", "Descartar": "" };
 const normDecs = (v) => [...new Set((Array.isArray(v) ? v : [v]).map((x) => normDec(x)).filter(Boolean))];
+const DuracaoHD = ({ r, set, inp }) => {
+  const w = r.raw || {}; const emOp = r.decs.includes("Em Operação");
+  const un = w.duracaoUn || (emOp ? "d" : "h"); const h = Number(r.duracaoH) || 0;
+  const val = un === "d" ? (h > 0 ? Math.round(h / 24 * 100) / 100 : (emOp ? 14 : "")) : (r.duracaoH === 0 ? "" : r.duracaoH);
+  return <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+    <input style={{ ...inp, minWidth: 54 }} type="number" min="0" step="0.5" value={val} onChange={(e) => set(r, { duracaoH: e.target.value === "" ? "" : un === "d" ? Number(e.target.value) * 24 : e.target.value })} />
+    <select style={{ ...inp, width: 70 }} value={un} onChange={(e) => set(r, { duracaoUn: e.target.value })}><option value="h">horas</option><option value="d">dias</option></select>
+  </div>;
+};
 const durEfH = (decs, h) => (decs.includes("Em Operação") ? (Number(h) > 0 ? Number(h) : 336) : h);
 const temDec = (r, sel) => (r.decs.length ? r.decs.some((d) => sel.includes(d)) : sel.includes(""));
 const normDec = (v) => (Object.prototype.hasOwnProperty.call(FUNIL_DEC_LEGADO, v) ? FUNIL_DEC_LEGADO[v] : (v || ""));
@@ -6341,7 +6350,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
         <div className="g-panel-head"><span className="g-panel-title">Análise ({lista.length})</span></div>
         <div className="g-table-wrap" style={{ maxHeight: 620, overflow: "auto" }}>
           <table className="g-table tbl-modern">
-            <thead><tr><th style={{ minWidth: 200 }}>Manutenção</th><th>Origem</th><th style={{ minWidth: 200 }}>Plano de ação</th><th style={{ minWidth: 140 }}>Empresa</th><th style={{ minWidth: 150 }}>Decisão</th><th style={{ minWidth: 80 }}>Duração (h)</th><th style={{ minWidth: 200 }}>Análise / observação</th></tr></thead>
+            <thead><tr><th style={{ minWidth: 200 }}>Manutenção</th><th>Origem</th><th style={{ minWidth: 200 }}>Plano de ação</th><th style={{ minWidth: 140 }}>Empresa</th><th style={{ minWidth: 150 }}>Decisão</th><th style={{ minWidth: 130 }}>Duração</th><th style={{ minWidth: 200 }}>Análise / observação</th></tr></thead>
             <tbody>
               {lista.length === 0 && <tr><td colSpan={7} className="g-muted" style={{ textAlign: "center", padding: 18 }}>Nada para analisar com esse filtro.</td></tr>}
               {lista.map((r) => {
@@ -6352,9 +6361,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
                     <td style={{ whiteSpace: "normal", fontSize: 12 }}>{r.plano || <span className="g-muted">sem plano</span>}</td>
                     <td><input style={inp} value={r.empresa} onChange={(e) => set(r, { empresa: e.target.value })} /></td>
                     <td><ChipsLista valores={r.decs} opcoes={FUNIL_DECISOES} cores={FUNIL_DEC_COR} vazio placeholder="— escolher decisão —" onChange={(v) => set(r, { decisao: v })} /></td>
-                    <td>{r.decs.includes("Em Operação")
-                      ? <div style={{ display: "flex", alignItems: "center", gap: 4 }}><input style={inp} type="number" min="1" step="1" title="Em Operação: duração em dias (padrão 14)" value={Number(r.duracaoH) > 0 ? Math.round(Number(r.duracaoH) / 24 * 100) / 100 : 14} onChange={(e) => set(r, { duracaoH: e.target.value === "" ? "" : Number(e.target.value) * 24 })} /><span style={{ fontSize: 10.5 }}>dias</span></div>
-                      : <input style={inp} type="number" min="0" step="0.5" value={r.duracaoH} onChange={(e) => set(r, { duracaoH: e.target.value })} />}</td>
+                    <td><DuracaoHD r={r} set={set} inp={inp} /></td>
                     <td><input style={inp} value={r.analise} onChange={(e) => set(r, { analise: e.target.value })} /></td>
                   </tr>
                 );
@@ -6566,8 +6573,12 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
         <div className="g-field"><label>Mês</label><select value={visMes} onChange={(e) => setVisMes(e.target.value)}><option value="Todos">Todos</option>{mesesDisp.map((m) => <option key={m} value={m}>{mesLabelPt(m)}</option>)}</select></div>
         {destPc && <div className="g-field" style={{ width: 120 }}><label>Hora de início</label>
           <input type="time" value={portCallMeta?.[destPc]?.startTime || "08:00"} onChange={(e) => { const t = e.target.value || "08:00"; setPortCallMeta && setPortCallMeta((m) => ({ ...m, [destPc]: { duration: 24, local: "", ...(m?.[destPc] || {}), startTime: t } })); }} /></div>}
-        {destPc && <div className="g-field" style={{ width: 150 }}><label>Duração do Port Call (h)</label>
-          <input type="number" min="1" step="1" title="Quantas horas dura este Port Call (padrão 24)" value={portCallMeta?.[destPc]?.duration || 24} onChange={(e) => { const h = Math.max(1, Number(e.target.value) || 24); setPortCallMeta && setPortCallMeta((m) => ({ ...m, [destPc]: { ...(m?.[destPc] || {}), duration: h, local: m?.[destPc]?.local || "" } })); }} /></div>}
+        {destPc && (() => { const m0 = portCallMeta?.[destPc] || {}; const un = m0.durUn || "h"; const hh = Number(m0.duration) || 24; const val = un === "d" ? Math.round(hh / 24 * 100) / 100 : hh;
+          return <div className="g-field" style={{ width: 200 }}><label>Duração do Port Call</label>
+            <div style={{ display: "flex", gap: 4 }}>
+              <input type="number" min="0.5" step="0.5" title="Quanto tempo dura este Port Call (padrão 24 h)" value={val} onChange={(e) => { const v = Math.max(0.5, Number(e.target.value) || 1); const h = un === "d" ? v * 24 : v; setPortCallMeta && setPortCallMeta((m) => ({ ...m, [destPc]: { ...(m?.[destPc] || {}), duration: h, local: m?.[destPc]?.local || "" } })); }} />
+              <select value={un} style={{ width: 76 }} onChange={(e) => setPortCallMeta && setPortCallMeta((m) => ({ ...m, [destPc]: { duration: 24, local: "", ...(m?.[destPc] || {}), durUn: e.target.value } }))}><option value="h">horas</option><option value="d">dias</option></select>
+            </div></div>; })()}
         {destPc && <div className="g-field" style={{ minWidth: 150 }}><label>Fim (automático)</label><div style={{ padding: "8px 0", fontWeight: 600, fontSize: 13 }}>{pcFimStr(destPc, portCallMeta)}</div></div>}
         <label style={{ fontSize: 12, display: "flex", gap: 6, alignItems: "center", paddingBottom: 8 }}><input type="checkbox" checked={mostrarPassados} onChange={(e) => setMostrarPassados(e.target.checked)} />Mostrar Port Calls passados</label>
         <div className="g-muted" style={{ fontSize: 12, paddingBottom: 8 }}>Port Calls com serviços: <b>{[...new Set(flat.map((x) => x.e.pc))].length}</b> · Execuções: <b>{flat.length}</b>{ocultasDec > 0 && <> · <span title="Execuções de itens com outra decisão, ocultas pelo filtro acima">{ocultasDec} oculta(s) por decisão</span></>}</div>
@@ -6774,16 +6785,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           </select>
           <div style={{ borderTop: "1px solid var(--border)", margin: "10px 0 8px", paddingTop: 8, fontWeight: 700, fontSize: 12 }}>Análise</div>
           {fld("Decisão (onde será feito)", <ChipsLista valores={r.decs} opcoes={FUNIL_DECISOES} cores={FUNIL_DEC_COR} vazio placeholder="— escolher decisão —" onChange={(v) => set(r, { decisao: v })} />)}
-          <div style={{ display: "flex", gap: 8 }}>{fld("Duração estimada", (() => {
-            const un = w.duracaoUn || (r.decs.includes("Em Operação") ? "d" : "h");
-            const emOp = r.decs.includes("Em Operação");
-            const h = Number(r.duracaoH) || 0;
-            const val = un === "d" ? (h > 0 ? Math.round(h / 24 * 100) / 100 : (emOp ? 14 : "")) : (r.duracaoH === 0 ? "" : r.duracaoH);
-            return <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-              <input style={{ ...inp, minWidth: 60 }} type="number" min="0" step={un === "d" ? "0.5" : "0.5"} title="Duração prevista no Port Call" value={val} onChange={(e) => set(r, { duracaoH: e.target.value === "" ? "" : un === "d" ? Number(e.target.value) * 24 : e.target.value })} />
-              <select style={{ ...inp, width: 74 }} value={un} onChange={(e) => set(r, { duracaoUn: e.target.value })}><option value="h">horas</option><option value="d">dias</option></select>
-            </div>;
-          })(), { width: 190 })}{fld("Análise / observação", <input style={inp} value={r.analise} onChange={(e) => set(r, { analise: e.target.value })} />, { flex: 1 })}</div>
+          <div style={{ display: "flex", gap: 8 }}>{fld("Duração estimada", <DuracaoHD r={r} set={set} inp={inp} />, { width: 190 })}{fld("Análise / observação", <input style={inp} value={r.analise} onChange={(e) => set(r, { analise: e.target.value })} />, { flex: 1 })}</div>
           <div style={{ borderTop: "1px solid var(--border)", margin: "10px 0 8px", paddingTop: 8, fontWeight: 700, fontSize: 12 }}>Programação (Port Call)</div>
           {secundarioG(r) && <div className="g-muted" style={{ fontSize: 11.5, marginBottom: 4 }}>🔗 Programado junto com <b>{principalG(r).nome}</b> ({principalG(r).origem}) — é o mesmo trabalho, entra uma vez só no Port Call.</div>}
           {principalG(r).execs.map((e) => <div key={e.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "rgba(34,197,94,.08)", border: "1px solid var(--border)", borderRadius: 6, padding: "4px 8px", marginBottom: 4, fontSize: 12 }}><span>📅 <b>{e.pc ? portCallLabel(e.pc) : "—"}</b>{e.conf ? " · em Serviços" : ""} · {Number(e.pct) || 0}%</span>{principalG(r).src !== "V" && <span className="g-btn ghost danger" title="Tirar do Port Call" onClick={() => tirarExec(principalG(r), e)}>×</span>}</div>)}
