@@ -6840,13 +6840,15 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   const alternar = (k) => setMarc((p) => { const n = new Set(p); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const emLote = (fn) => { selecionados.forEach(fn); };
   const [loteTxt, setLoteTxt] = useState({ area: "", empresa: "", pc: "" });
-  const [lm, setLm] = useState({ gen: "", genD: "", rc: "", rcD: "", po: "", poD: "", aps: [{ nome: "", data: "" }] });
+  const [lm, setLm] = useState({ gen: "", genD: "", rc: "", rcD: "", po: "", poD: "", eta: "", aps: [{ nome: "", data: "" }] });
+  const LS0 = { contrato: "", rc: "", rcD: "", md: "", mdD: "", empresa: "" };
+  const [ls, setLs] = useState(LS0); const [lsAberto, setLsAberto] = useState(false);
   const [lmAberto, setLmAberto] = useState(false);
   const aplicarMaterialLote = (modoAp) => {
     emLote((r) => {
       const w = r.raw || {}; const pt = { material: true };
       if (lm.gen) pt.matGnsi = lm.gen; if (lm.genD) pt.matGnsiData = lm.genD;
-      if (lm.rc) pt.matRc = lm.rc; if (lm.rcD) pt.matRcData = lm.rcD;
+      if (lm.rc) pt.matRc = lm.rc; if (lm.rcD) pt.matRcData = lm.rcD; if (lm.eta) pt.matEta = lm.eta;
       if (lm.po) pt.po = lm.po; if (lm.poD) pt.matPoData = lm.poD;
       const novos = lm.aps.filter((x) => x.nome || x.data);
       if (novos.length) {
@@ -6856,9 +6858,21 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       }
       set(r, pt);
     });
-    setLm({ gen: "", genD: "", rc: "", rcD: "", po: "", poD: "", aps: [{ nome: "", data: "" }] });
+    setLm({ gen: "", genD: "", rc: "", rcD: "", po: "", poD: "", eta: "", aps: [{ nome: "", data: "" }] });
   };
-  const lmVazio = !["gen", "genD", "rc", "rcD", "po", "poD"].some((k) => lm[k]) && !lm.aps.some((x) => x.nome || x.data);
+  const aplicarServicoLote = () => {
+    emLote((r) => {
+      const pt = {};
+      if (ls.contrato) pt.svcContrato = ls.contrato;
+      if (ls.contrato === "Sim") Object.assign(pt, { svcRc: "", svcRcData: "", svcMd: "", svcMdData: "" });
+      else { if (ls.rc) pt.svcRc = ls.rc; if (ls.rcD) pt.svcRcData = ls.rcD; if (ls.md) pt.svcMd = ls.md; if (ls.mdD) pt.svcMdData = ls.mdD; }
+      if (ls.empresa) pt.svcEmpresa = ls.empresa;
+      if (Object.keys(pt).length) set(r, pt);
+    });
+    setLs(LS0);
+  };
+  const confirmarChegadaLote = () => { const l = selecionados.filter((r) => r.material && !(r.raw || {}).matRecebido); if (!l.length) { window.alert("Nenhum dos selecionados está com material pendente."); return; } if (window.confirm(`Confirmar a chegada do material de ${l.length} item(ns)?`)) l.forEach((r) => set(r, { matRecebido: true, matRecebidoData: todayISO() })); };
+  const lmVazio = !["gen", "genD", "rc", "rcD", "po", "poD", "eta"].some((k) => lm[k]) && !lm.aps.some((x) => x.nome || x.data);
   const apsVazio = !lm.aps.some((x) => x.nome || x.data);
   const barraLote = selecionados.length > 0 && (
     <div className="g-panel" style={{ borderLeft: "4px solid var(--teal, #3b82f6)", display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", padding: "10px 14px" }}>
@@ -6879,8 +6893,23 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           {lm.aps.map((x, k) => <span key={k} style={{ display: "flex", gap: 4, alignItems: "flex-end" }}><span className="g-field" style={{ margin: 0 }}>{k === 0 && <label style={{ fontSize: 10.5 }}>Aprovadores</label>}<input style={{ ...inp, width: 260 }} placeholder="nome do aprovador" value={x.nome} onChange={(e) => setLm((p) => ({ ...p, aps: p.aps.map((y, q) => (q === k ? { ...y, nome: e.target.value } : y)) }))} /></span><span className="g-field" style={{ margin: 0 }}>{k === 0 && <label style={{ fontSize: 10.5 }}>Data aprovação</label>}<input type="date" style={{ ...inp, width: 130 }} value={x.data} onChange={(e) => setLm((p) => ({ ...p, aps: p.aps.map((y, q) => (q === k ? { ...y, data: e.target.value } : y)) }))} /></span>{lm.aps.length > 1 && <span className="g-btn ghost danger" onClick={() => setLm((p) => ({ ...p, aps: p.aps.filter((_, q) => q !== k) }))}>×</span>}</span>)}
           <span className="g-btn g-keep" style={{ fontSize: 11, padding: "2px 8px", width: "fit-content" }} onClick={() => setLm((p) => ({ ...p, aps: [...p.aps, { nome: "", data: "" }] }))}>+ aprovador</span>
         </div>
+        <span className="g-field" style={{ margin: 0 }}><label style={{ fontSize: 10.5 }}>ETA do material</label><input type="date" style={{ ...inp, width: 140 }} value={lm.eta} onChange={(e) => setLm((p) => ({ ...p, eta: e.target.value }))} /></span>
+        <button className="g-btn g-keep" style={{ borderColor: "#16a34a", color: "#047857", fontWeight: 700 }} onClick={confirmarChegadaLote} title="Marca como recebido (com a data de hoje) os selecionados que têm material pendente. Só acontece quando você clica.">✔ Confirmar chegada nos selecionados</button>
         <button className="g-btn primary g-keep" disabled={lmVazio} onClick={() => aplicarMaterialLote("adicionar")} title="Só os campos preenchidos são aplicados; os aprovadores são acrescentados à lista (ou têm a data atualizada se o nome já existir). Marca Material = Sim.">Aplicar nos {selecionados.length} selecionados</button>
         <button className="g-btn g-keep" disabled={apsVazio} onClick={() => aplicarMaterialLote("substituir")} title="Troca a lista de aprovadores pelos informados">Aplicar substituindo aprovadores</button>
+      </div>}
+      <select style={inp} value="" onChange={(e) => { if (e.target.value) emLote((r) => set(r, { svcCond: e.target.value === "sim" })); }} title="Serviço só pode ser feito quando o material chegar"><option value="">Serviço condicionado…</option><option value="sim">⏳ Condicionado ao material</option><option value="nao">Não condicionado</option></select>
+      <button className="g-btn g-keep" onClick={() => setLsAberto((v) => !v)}>{lsAberto ? "▲" : "▼"} Serviço (contrato, RC, MD, empresa)</button>
+      {lsAberto && <div style={{ flexBasis: "100%", display: "flex", flexWrap: "wrap", gap: 8, alignItems: "flex-end", background: "rgba(14,165,233,.07)", border: "1px solid #bae6fd", borderRadius: 8, padding: "8px 10px" }}>
+        <span className="g-field" style={{ margin: 0 }}><label style={{ fontSize: 10.5 }}>Empresa em contrato?</label><select style={inp} value={ls.contrato} onChange={(e) => setLs((p) => ({ ...p, contrato: e.target.value }))}><option value="">—</option><option>Sim</option><option>Não</option></select></span>
+        {ls.contrato !== "Sim" && <>
+          <span className="g-field" style={{ margin: 0 }}><label style={{ fontSize: 10.5 }}>RC</label><input style={{ ...inp, width: 120 }} value={ls.rc} onChange={(e) => setLs((p) => ({ ...p, rc: e.target.value }))} /></span>
+          <span className="g-field" style={{ margin: 0 }}><label style={{ fontSize: 10.5 }}>Criação RC</label><input type="date" style={{ ...inp, width: 140 }} value={ls.rcD} onChange={(e) => setLs((p) => ({ ...p, rcD: e.target.value }))} /></span>
+          <span className="g-field" style={{ margin: 0 }}><label style={{ fontSize: 10.5 }}>MD enviada?</label><select style={inp} value={ls.md} onChange={(e) => setLs((p) => ({ ...p, md: e.target.value }))}><option value="">—</option><option>Sim</option><option>Não</option></select></span>
+          {ls.md === "Sim" && <span className="g-field" style={{ margin: 0 }}><label style={{ fontSize: 10.5 }}>Data envio MD</label><input type="date" style={{ ...inp, width: 140 }} value={ls.mdD} onChange={(e) => setLs((p) => ({ ...p, mdD: e.target.value }))} /></span>}
+        </>}
+        <span className="g-field" style={{ margin: 0 }}><label style={{ fontSize: 10.5 }}>Empresa</label><input style={{ ...inp, width: 180 }} value={ls.empresa} onChange={(e) => setLs((p) => ({ ...p, empresa: e.target.value }))} /></span>
+        <button className="g-btn primary g-keep" disabled={!Object.values(ls).some(Boolean)} onClick={aplicarServicoLote} title="Só os campos preenchidos são aplicados. Com contrato = Sim, RC e MD dos selecionados são limpos.">Aplicar nos {selecionados.length} selecionados</button>
       </div>}
       <button className="g-btn g-keep" disabled={selecionados.length < 2} title="Marca os itens selecionados como o MESMO trabalho (ex.: TM Master = DNV = Main Deck)" onClick={() => vincular(selecionados)}>🔗 Vincular</button>
       {selecionados.some((r) => (r.raw || {}).vinculo) && <button className="g-btn g-keep" title="Tira o vínculo só dos itens selecionados (os demais do grupo continuam vinculados)" onClick={() => desvincularLote(selecionados)}>Desvincular selecionados</button>}
