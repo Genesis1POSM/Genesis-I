@@ -5940,7 +5940,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
         "Manutenção": r.nome, "Origem": r.origem, "Categoria": (r.cats || []).join(", "), "Área / localização": r.area || "", "Empresa": r.empresa || "", "Plano de ação": r.plano || "",
         "Impacto": r.impacto === "—" ? "" : r.impacto, "Material?": r.material ? "Sim" : "Não",
         "GEN": w.matGnsi || "", "Criação GEN": br(w.matGnsiData), "RC": w.matRc || "", "Criação RC": br(w.matRcData), "PO": r.po || "", "Criação PO": br(w.matPoData),
-        "Aprovadores (nome)": ap.map((a) => a.nome || "").join("; "), "Data aprovação": ap.map((a) => br(a.data)).join("; "), "Vínculo": w.vinculo || "", "Status": r.status || "", "Decisão": (r.decs || []).join(" + "), "Duração (h)": r.duracaoH || "", "Serviço: em contrato?": w.svcContrato || "", "Serviço: RC": w.svcRc || "", "Serviço: Criação RC": br(w.svcRcData), "Serviço: MD enviada?": w.svcMd || "", "Serviço: Data MD": br(w.svcMdData), "Serviço: Empresa": w.svcEmpresa || "", "Serviço: Condicionado ao material?": w.svcCond ? "Sim" : "", "Serviço: Observação": w.svcObs || "", "Tem especificações": specAtiva(w) ? "Sim" : "Não",
+        "ETA material": br(w.matEta), "Material recebido?": w.matRecebido ? "Sim" : (r.material ? "Não" : ""), "Material recebido em": br(w.matRecebidoData), "Aprovadores (nome)": ap.map((a) => a.nome || "").join("; "), "Data aprovação": ap.map((a) => br(a.data)).join("; "), "Vínculo": w.vinculo || "", "Status": r.status || "", "Decisão": (r.decs || []).join(" + "), "Duração (h)": r.duracaoH || "", "Serviço: em contrato?": w.svcContrato || "", "Serviço: RC": w.svcRc || "", "Serviço: Criação RC": br(w.svcRcData), "Serviço: MD enviada?": w.svcMd || "", "Serviço: Data MD": br(w.svcMdData), "Serviço: Empresa": w.svcEmpresa || "", "Serviço: Condicionado ao material?": w.svcCond ? "Sim" : "", "Serviço: Observação": w.svcObs || "", "Tem especificações": specAtiva(w) ? "Sim" : "Não",
         ...specCols(cmps[0]), "ID (não alterar)": r.src === "V" ? r.refKey : r.id,
       };
       return [main, ...cmps.slice(1).map((c) => ({ "Manutenção": r.nome, ...specCols(c), "ID (não alterar)": main["ID (não alterar)"] }))];
@@ -6084,7 +6084,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   const enter = (e) => { if (e.key === "Enter") adicionar(); };
   const porOrigem = FUNIL_ORIGENS.map((o) => ({ o, n: abertos.filter((r) => r.origem === o).length })).filter((x) => x.n);
 
-  const MAPA_COLS = ["Manutenção", "Origem", "Categoria", "Área / localização", "Empresa", "Plano de ação", "Impacto", "Material?", "GEN", "Criação GEN", "RC", "Criação RC", "PO", "Criação PO", "Aprovadores (nome)", "Data aprovação", "Vínculo", "Status", "Decisão", "Duração (h)", "Serviço: em contrato?", "Serviço: RC", "Serviço: Criação RC", "Serviço: MD enviada?", "Serviço: Data MD", "Serviço: Empresa", "Serviço: Condicionado ao material?", "Serviço: Observação", "Tem especificações", ...SPEC_CAMPOS.map(([, l]) => "Espec.: " + l), "Espec.: Observações técnicas", "Espec.: Anexos"];
+  const MAPA_COLS = ["Manutenção", "Origem", "Categoria", "Área / localização", "Empresa", "Plano de ação", "Impacto", "Material?", "GEN", "Criação GEN", "RC", "Criação RC", "PO", "Criação PO", "ETA material", "Material recebido?", "Material recebido em", "Aprovadores (nome)", "Data aprovação", "Vínculo", "Status", "Decisão", "Duração (h)", "Serviço: em contrato?", "Serviço: RC", "Serviço: Criação RC", "Serviço: MD enviada?", "Serviço: Data MD", "Serviço: Empresa", "Serviço: Condicionado ao material?", "Serviço: Observação", "Tem especificações", ...SPEC_CAMPOS.map(([, l]) => "Espec.: " + l), "Espec.: Observações técnicas", "Espec.: Anexos"];
   const instrucoesMapa = (exportada) => [
       ["Coluna", "Valores aceitos"],
       ["Manutenção", "Obrigatório. Itens que já existem (mesmo ID ou mesmo nome) são ATUALIZADOS com o que estiver na planilha. Para trocar o nome de um item existente, mantenha a coluna ID (não alterar) do arquivo exportado."],
@@ -6101,6 +6101,8 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       ["Status", PLAN_STATUS.join(" / ")],
       ["Decisão", FUNIL_DECISOES.join(" / ") + " (mais de uma separadas por + ou vírgula). Vazio = não altera."],
       ["Duração (h)", "Número de horas estimadas"],
+      ["ETA material", "Data prevista de chegada do material (dd/mm/aaaa)"],
+      ["Material recebido? / Material recebido em", "Sim / Não e a data em que foi confirmado. No sistema isso só muda quando você confirma a chegada (nada é automático)."],
       ["Serviço: em contrato?", "Sim / Não — para itens SEM material (serviço): a empresa que vai executar já está em contrato?"],
       ["Serviço: RC / Criação RC", "Só quando NÃO há contrato: número da RC e a data em que foi criada (dd/mm/aaaa)"],
       ["Serviço: MD enviada? / Data MD", "Sim / Não e a data do envio da MD (dd/mm/aaaa)"],
@@ -6177,6 +6179,9 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           const mx = { matGnsi: g(row, "GEN", "GNSI"), matGnsiData: dtIso(g(row, "Criação GEN", "Criação GNSI")), matRc: g(row, "RC"), matRcData: dtIso(g(row, "Criação RC")), matPoData: dtIso(g(row, "Criação PO")), matAprovs: aprovs, vinculo: g(row, "Vínculo", "Vinculo") };
           const sn = (c) => { const v = nn(g(row, c)); return v ? (["sim", "s", "yes"].includes(v) ? "Sim" : ["nao", "não", "n", "no"].includes(v) ? "Não" : "") : ""; };
           const svc = {};
+          if (tem(row, "ETA material")) svc.matEta = dtIso(g(row, "ETA material"));
+          if (tem(row, "Material recebido?")) svc.matRecebido = sn("Material recebido?") === "Sim";
+          if (tem(row, "Material recebido em")) svc.matRecebidoData = dtIso(g(row, "Material recebido em"));
           if (tem(row, "Serviço: em contrato?")) svc.svcContrato = sn("Serviço: em contrato?");
           if (tem(row, "Serviço: RC")) svc.svcRc = g(row, "Serviço: RC");
           if (tem(row, "Serviço: Criação RC")) svc.svcRcData = dtIso(g(row, "Serviço: Criação RC"));
@@ -6810,6 +6815,10 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
             <div style={{ display: "flex", gap: 8 }}>{campM("GEN", w.matGnsi, "matGnsi")}{campM("Criação GEN", w.matGnsiData, "matGnsiData", "date")}</div>
             <div style={{ display: "flex", gap: 8 }}>{campM("RC", w.matRc, "matRc")}{campM("Criação RC", w.matRcData, "matRcData", "date")}</div>
             <div style={{ display: "flex", gap: 8 }}>{campM("PO", r.po, "po")}{campM("Criação PO", w.matPoData, "matPoData", "date")}</div>
+            <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>{campM("ETA do material", w.matEta, "matEta", "date")}{!w.matRecebido
+              ? fld("Chegada do material", <button className="g-btn g-keep" style={{ borderColor: "#16a34a", color: "#047857", fontWeight: 700 }} title="Só marca como recebido quando você confirmar — não é automático" onClick={() => { if (window.confirm("Confirmar que o material chegou?")) set(r, { matRecebido: true, matRecebidoData: todayISO() }); }}>✔ Confirmar chegada</button>, { width: 170 })
+              : <>{campM("Material recebido em", w.matRecebidoData, "matRecebidoData", "date")}{fld("\u00a0", <button className="g-btn g-keep" title="Desfazer a confirmação" onClick={() => set(r, { matRecebido: false, matRecebidoData: "" })}>↩ Desfazer</button>, { width: 100 })}</>}
+            </div>
             {fld("Aprovadores e data de aprovação", <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               {lstA.map((a, k) => <div key={k} style={{ display: "flex", gap: 4, alignItems: "center" }}><TextoAuto style={{ ...inp, flex: 1 }} value={a.nome || ""} placeholder="nome do aprovador" onChange={(v) => setA(lstA.map((x, q) => (q === k ? { ...x, nome: v } : x)))} /><BufInput style={{ ...inp, width: 124 }} type="date" value={a.data || ""} onChange={(e) => setA(lstA.map((x, q) => (q === k ? { ...x, data: e.target.value } : x)))} /><span className="g-btn ghost danger" onClick={() => setA(lstA.filter((_, q) => q !== k))}>×</span></div>)}
               <span className="g-btn g-keep" style={{ fontSize: 11, padding: "2px 8px", width: "fit-content" }} onClick={() => setA([...lstA, { nome: "", data: "" }])}>+ aprovador</span></div>)}
@@ -6931,7 +6940,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
                       <td style={{ whiteSpace: "normal" }}>{r.area || <span className="g-muted">—</span>}</td>
                       <td style={{ whiteSpace: "normal" }}>{pcTxt(r) || <span className="g-muted">—</span>}</td>
                       <td style={{ whiteSpace: "nowrap" }}>
-                        {r.material && <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#fff3d6", color: "#9a6200", marginRight: 4 }}>Material</span>}
+                        {r.material && (() => { const w3 = r.raw || {}; const rec = !!w3.matRecebido; return <span title={rec ? "Material recebido" + (w3.matRecebidoData ? " em " + isoBR(w3.matRecebidoData) : "") : w3.matEta ? "ETA " + isoBR(w3.matEta) : "Material pendente"} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: rec ? "#d1fae5" : "#fff3d6", color: rec ? "#047857" : "#9a6200", marginRight: 4 }}>{rec ? "✔ Material recebido" : w3.matEta ? "Material · ETA " + isoBR(w3.matEta).slice(0, 5) : "Material"}</span>; })()}
                         {(r.raw || {}).svcCond && <span title={(r.raw || {}).svcObs || "Serviço condicionado à chegada do material"} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#ffedd5", color: "#c2410c", marginRight: 4 }}>⏳ Aguarda material</span>}
                         {!r.material && (() => { const w2 = r.raw || {}; const c = w2.svcContrato; const pend = c === "Não" && !(w2.svcRc && w2.svcMd === "Sim" && w2.svcEmpresa); const txt = c === "Sim" ? "🛠 Serviço · Contrato" : c === "Não" ? (pend ? "🛠 Serviço · s/ contrato · pendente" : "🛠 Serviço · s/ contrato") : "🛠 Serviço"; return <span title={c === "Não" ? `RC: ${w2.svcRc || "—"} · MD: ${w2.svcMd === "Sim" ? "enviada" + (w2.svcMdData ? " em " + isoBR(w2.svcMdData) : "") : "não enviada"} · Empresa: ${w2.svcEmpresa || "—"}` : "Item sem material = serviço"} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: c === "Não" && pend ? "#fef3c7" : "#e0f2fe", color: c === "Não" && pend ? "#b45309" : "#0369a1", marginRight: 4 }}>{txt}</span>; })()}
                         {specAtiva(r.raw) && temSpec(r.raw) && <span title="Tem especificações do componente" style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#dbeafe", color: "#1d4ed8", marginRight: 4 }}>📋 Ficha{compsDe(r.raw).filter((c) => !compVazio(c)).length > 1 ? ` ×${compsDe(r.raw).filter((c) => !compVazio(c)).length}` : ""}</span>}
