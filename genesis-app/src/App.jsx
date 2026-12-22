@@ -2473,7 +2473,7 @@ function Genesis({ currentUser, onLogout, onTrocarSenha, readOnly: readOnlyBase,
     });
     if (push.size) setWorkPackages((prev) => prev.map((w) => { const x = push.get(w.id); if (!x) return w; const st = x.pct > 0 && (w.status === "Planejamento" || w.status === "Não iniciado") ? "Em andamento" : w.status; return { ...w, start: x.e.ini || w.start, end: x.e.fim || w.end, name: x.it.nome, empresa: x.it.empresa || "", planoAcao: x.it.planoAcao || "", progress: x.pct, status: st }; }));
     if (pull.size) {
-      const puxar = (prev) => prev.map((it) => (execsDe(it).some((e) => pull.has(e.serviceId)) ? { ...it, execucoes: execsDe(it).map((e) => { const q = e.serviceId && pull.get(e.serviceId); return q ? { ...e, ini: q.w.start, fim: q.w.end, pct: Number(q.w.progress) || 0 } : e; }) } : it));
+      const puxar = (prev) => prev.map((it) => (execsDe(it).some((e) => pull.has(e.serviceId)) ? { ...it, execucoes: execsDe(it).map((e) => { const q = e.serviceId && pull.get(e.serviceId); if (!q) return e; const ai = funilIni(e.pc, portCallMeta); const af = funilSomaH(ai, durEfH(normDecs(it.decisao), it.duracaoH)); return { ...e, ini: q.w.start, fim: q.w.end, pct: Number(q.w.progress) || 0, manual: q.w.start !== ai || q.w.end !== af ? true : e.manual }; }) } : it));
       setPlanningItems(puxar); setDocagemItems(puxar);
     }
     const auto = (it) => {
@@ -6251,21 +6251,32 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
         const mudancas = [];
         upd.forEach((u) => { const novo = aplicar(u); const destino = (u.G.origem ? (u.G.origem === "DNV" ? "D" : "M") : u.k); const limpa = (o) => JSON.stringify(Object.fromEntries(Object.entries(o).filter(([k, v]) => k !== "id" && v !== "" && v !== undefined && v !== null && v !== false && !(Array.isArray(v) && !v.length)).sort(([x], [y]) => x.localeCompare(y)))); if (limpa(novo) !== limpa(u.x) || destino !== u.k) mudancas.push({ u, novo, destino }); });
         /* planilha exportada do sistema (tem IDs): o que sumiu dela é excluído do sistema. Planilha sem IDs (modelo) só acrescenta. */
-        const ausentes = planilhaComIds && casados.size > 0 ? [...planningItems.filter((x) => !x.refKey && visiveis.has("M:" + x.id)), ...docagemItems.filter((x) => visiveis.has("D:" + x.id))].filter((x) => !casados.has(String(x.id))) : [];
-        if (!novosM.length && !novosD.length && !mudancas.length && !ausentes.length) { alert(`Nada a alterar: a planilha está igual ao que já existe. Duplicados ignorados: ${dup}. Linhas sem nome: ${vazio}.`); return; }
+        const ausentes = planilhaComIds && casados.size > 0 ? [...planningItems.filter((x) => visiveis.has("M:" + x.id) || visiveis.has("V:" + x.refKey)), ...docagemItems.filter((x) => visiveis.has("D:" + x.id))].filter((x) => !casados.has(String(x.id))) : [];
+        const ausentesV = planilhaComIds && casados.size > 0 ? rows.filter((r) => r.src === "V" && funilAberto(r) && !vistosV.has(r.refKey)) : [];
+        if (!novosM.length && !novosD.length && !mudancas.length && !ausentes.length && !ausentesV.length) { alert(`Nada a alterar: a planilha está igual ao que já existe. Duplicados ignorados: ${dup}. Linhas sem nome: ${vazio}.`); return; }
         const lstMud = mudancas.slice(0, 10).map((m) => `• ${m.u.x.nome}${m.novo.nome !== m.u.x.nome ? ` → ${m.novo.nome}` : ""}`).join("\n");
-        const grande = ausentes.length > 10 && ausentes.length > (casados.size + ausentes.length) * 0.3;
-        const txt = `SINCRONIZAR O MAPEAMENTO COM A PLANILHA\n\n• ${novosM.length + novosD.length} item(ns) novo(s)\n• ${mudancas.length} item(ns) atualizado(s)\n• ${ausentes.length} item(ns) EXCLUÍDO(S) (não estão mais na planilha)${lstMud ? `\n\nAtualizados:\n${lstMud}${mudancas.length > 10 ? `\n… e mais ${mudancas.length - 10}` : ""}` : ""}${ausentes.length ? `\n\nExcluídos:\n${ausentes.slice(0, 15).map((x) => "• " + x.nome + ((x.execucoes || []).length ? " (tem Port Call programado)" : "")).join("\n")}${ausentes.length > 15 ? `\n… e mais ${ausentes.length - 15}` : ""}` : ""}\n\nDuplicados ignorados: ${dup}. Linhas sem nome: ${vazio}.${grande ? "\n\n⚠ ATENÇÃO: muitos itens serão excluídos. Confira se a planilha é a completa." : ""}\n\nOK = aplicar tudo · Cancelar = não mexer em nada`;
+        const nAus = ausentes.length + ausentesV.length; const grande = nAus > 10 && nAus > (casados.size + nAus) * 0.3;
+        const txt = `SINCRONIZAR O MAPEAMENTO COM A PLANILHA\n\n• ${novosM.length + novosD.length} item(ns) novo(s)\n• ${mudancas.length} item(ns) atualizado(s)\n• ${nAus} item(ns) EXCLUÍDO(S) (não estão mais na planilha; itens de Failure Report/TM Master ficam como Cancelado)${lstMud ? `\n\nAtualizados:\n${lstMud}${mudancas.length > 10 ? `\n… e mais ${mudancas.length - 10}` : ""}` : ""}${ausentes.length + ausentesV.length ? `\n\nExcluídos:\n${[...ausentes, ...ausentesV].slice(0, 15).map((x) => "• " + x.nome + ((x.execucoes || []).length ? " (tem Port Call programado)" : "")).join("\n")}${nAus > 15 ? `\n… e mais ${nAus - 15}` : ""}` : ""}\n\nDuplicados ignorados: ${dup}. Linhas sem nome: ${vazio}.${grande ? "\n\n⚠ ATENÇÃO: muitos itens serão excluídos. Confira se a planilha é a completa." : ""}\n\nOK = aplicar tudo · Cancelar = não mexer em nada`;
         if (!window.confirm(txt)) return;
         const excluir = ausentes.length > 0;
-        const idsAus = new Set(excluir ? ausentes.map((x) => String(x.id)) : []);
+        const cancelaveis = new Set(ausentes.filter((x) => x.refKey).map((x) => String(x.id))); /* Failure Report / TM Master: não some, vira Cancelado */
+        const idsAus = new Set(excluir ? ausentes.filter((x) => !x.refKey).map((x) => String(x.id)) : []);
+        /* Port Calls de um item excluído que fazia parte de um vínculo passam para outro membro do grupo (nada some nem muda de linha à toa) */
+        const mover = new Map();
+        const todosIt = [...planningItems, ...docagemItems];
+        ausentes.filter((x) => !x.refKey && x.vinculo && (x.execucoes || []).length).forEach((x) => {
+          const alvo = todosIt.find((t) => t.vinculo === x.vinculo && String(t.id) !== String(x.id) && !idsAus.has(String(t.id)) && !(ausentes.some((a) => String(a.id) === String(t.id))));
+          if (alvo) mover.set(String(alvo.id), [...(mover.get(String(alvo.id)) || []), ...x.execucoes]);
+        });
+        const comMov = (lista) => lista.map((x) => { let y = x; if (cancelaveis.has(String(x.id))) y = { ...y, status: "Cancelado" }; const mv = mover.get(String(x.id)); if (mv) { const tem = new Set((y.execucoes || []).map((e) => e.pc)); y = { ...y, execucoes: [...(y.execucoes || []), ...mv.filter((e) => !tem.has(e.pc))] }; } return y; });
         const mapaMud = new Map(mudancas.map((m) => [String(m.u.x.id), m]));
         const novoM = [...mudancas.filter((m) => m.destino === "M" && m.u.k === "D").map((m) => m.novo)];
         const novoD = [...mudancas.filter((m) => m.destino === "D" && m.u.k === "M").map((m) => m.novo)];
         const refaz = (lista, k) => lista.filter((x) => !idsAus.has(String(x.id))).flatMap((x) => { const m = mapaMud.get(String(x.id)); if (!m) return [x]; return m.destino === k ? [m.novo] : []; });
-        setPlanningItems((r) => [...refaz(r, "M"), ...novoM, ...novosM]);
-        setDocagemItems((r) => [...refaz(r, "D"), ...novoD, ...novosD]);
-        setMsg(`${novosM.length + novosD.length} novo(s) · ${mudancas.length} atualizado(s)${idsAus.size ? ` · ${idsAus.size} excluído(s)` : ""}.`); setTimeout(() => setMsg(""), 4000);
+        setPlanningItems((r) => comMov([...refaz(r, "M"), ...novoM, ...novosM]));
+        setDocagemItems((r) => comMov([...refaz(r, "D"), ...novoD, ...novosD]));
+        ausentesV.forEach((v) => set(v, { status: "Cancelado" }));
+        setMsg(`${novosM.length + novosD.length} novo(s) · ${mudancas.length} atualizado(s)${idsAus.size + cancelaveis.size + ausentesV.length ? ` · ${idsAus.size + cancelaveis.size + ausentesV.length} excluído(s)` : ""}.`); setTimeout(() => setMsg(""), 4000);
       } catch (err) { alert("Não consegui ler a planilha. Use o modelo de importação."); }
     };
     reader.readAsArrayBuffer(file);
@@ -6382,9 +6393,9 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   const secundarioG = (r) => principalG(r).key !== r.key;
   const origensG = (r) => [...new Set([r.origem, ...membrosG(r).map((x) => x.origem)])];
   const setExecs = (r, fn) => (r.src === "M" ? setPlanningItems : setDocagemItems)((arr) => arr.map((x) => (x.id === r.id ? { ...x, execucoes: fn(execsDe(x)) } : x)));
-  /* início = início do Port Call · fim = início + duração (horas). Execuções ajustadas à mão ou já ligadas a um Serviço não são mexidas. */
+  /* início = início do Port Call · fim = início + duração (horas). Execuções ajustadas à mão não são mexidas; os Serviços ligados acompanham (Serviços = início do Port Call + horas). */
   useEffect(() => {
-    const ajusta = (arr) => { let mudou = false; const novo = arr.map((it) => { if (!Array.isArray(it.execucoes) || !it.execucoes.length) return it; const dur = durEfH(normDecs(it.decisao), it.duracaoH); let m = false; const ex = it.execucoes.map((e) => { if (!e.pc || e.manual || e.serviceId) return e; const ini = funilIni(e.pc, portCallMeta); const fim = funilSomaH(ini, dur); if (e.ini === ini && e.fim === fim) return e; m = true; return { ...e, ini, fim }; }); if (!m) return it; mudou = true; return { ...it, execucoes: ex }; }); return mudou ? novo : arr; };
+    const ajusta = (arr) => { let mudou = false; const novo = arr.map((it) => { if (!Array.isArray(it.execucoes) || !it.execucoes.length) return it; const dur = durEfH(normDecs(it.decisao), it.duracaoH); let m = false; const ex = it.execucoes.map((e) => { if (!e.pc || e.manual) return e; const ini = funilIni(e.pc, portCallMeta); const fim = funilSomaH(ini, dur); if (e.ini === ini && e.fim === fim) return e; m = true; return { ...e, ini, fim }; }); if (!m) return it; mudou = true; return { ...it, execucoes: ex }; }); return mudou ? novo : arr; };
     const pm = ajusta(planningItems), dm = ajusta(docagemItems);
     if (pm !== planningItems) setPlanningItems(pm);
     if (dm !== docagemItems) setDocagemItems(dm);
