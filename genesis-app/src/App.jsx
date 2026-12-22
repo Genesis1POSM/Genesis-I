@@ -2577,6 +2577,7 @@ function Genesis({ currentUser, onLogout, onTrocarSenha, readOnly: readOnlyBase,
     const start = new Date(`${dateKey}T${meta?.startTime || "00:00"}:00`);
     const hours = meta?.duration || 24;
     const end = new Date(start.getTime() + hours * 3600000);
+    if (meta?.docagem) { const fe = meta.docFim ? new Date(`${meta.docFim}T12:00:00`) : end; return `⚓ Docagem ${pad2(start.getDate())}/${pad2(start.getMonth() + 1)} – ${pad2(fe.getDate())}/${pad2(fe.getMonth() + 1)}`; }
     let label;
     if (meta?.startTime) {
       label = `Port Call ${pad2(start.getDate())}/${pad2(start.getMonth() + 1)} ${meta.startTime}${hours > 24 || end.getDate() !== start.getDate() ? ` — ${pad2(end.getDate())}/${pad2(end.getMonth() + 1)} ${pad2(end.getHours())}:${pad2(end.getMinutes())}` : ""}`;
@@ -6589,6 +6590,12 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
         <div className="g-field"><label>ou digite a data</label><BufInput type="date" value={destData} onChange={(e) => setDestData(e.target.value)} /></div>
         <div className="g-field" style={{ minWidth: 300 }}><label>Cronograma de (marque uma ou mais decisões)</label><div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontSize: 12.5 }}>{[...FUNIL_DECISOES, ""].map((d) => <label key={d || "sem"} style={{ display: "flex", gap: 4, alignItems: "center", fontWeight: 600, color: d ? FUNIL_DEC_COR[d] : "var(--text-dim)" }}><input type="checkbox" checked={decSel.includes(d)} onChange={() => toggleDec(d)} />{d || "Sem decisão"}</label>)}</div></div>
         <div className="g-field"><label>Mês</label><select value={visMes} onChange={(e) => setVisMes(e.target.value)}><option value="Todos">Todos</option>{mesesDisp.map((m) => <option key={m} value={m}>{mesLabelPt(m)}</option>)}</select></div>
+        {destPc && (() => { const m0 = portCallMeta?.[destPc] || {}; const dc = !!m0.docagem;
+          const setDoc = (patch) => setPortCallMeta && setPortCallMeta((m) => { const cur = { duration: 24, local: "", ...(m?.[destPc] || {}), ...patch }; if (cur.docagem && cur.docFim) { const h = Math.round((new Date(`${cur.docFim}T23:59:00`) - new Date(`${destPc}T${cur.startTime || "08:00"}:00`)) / 3600000); if (h > 0) cur.duration = h; } return { ...m, [destPc]: cur }; });
+          return <div className="g-field" style={{ minWidth: 250, background: dc ? "#EEEDFE" : undefined, borderRadius: 8, padding: dc ? "4px 8px" : undefined }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer", fontWeight: 700 }}><input type="checkbox" checked={dc} onChange={(e) => setDoc({ docagem: e.target.checked })} /> ⚓ Esta data é a Docagem (estaleiro), não um Port Call</label>
+            {dc && <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4 }}><span style={{ fontSize: 11.5 }}>Fim da docagem</span><BufInput type="date" value={m0.docFim || ""} onChange={(e) => setDoc({ docFim: e.target.value })} /></div>}
+          </div>; })()}
         {destPc && <div className="g-field" style={{ width: 120 }}><label>Hora de início</label>
           <input type="time" value={portCallMeta?.[destPc]?.startTime || "08:00"} onChange={(e) => { const t = e.target.value || "08:00"; setPortCallMeta && setPortCallMeta((m) => ({ ...m, [destPc]: { duration: 24, local: "", ...(m?.[destPc] || {}), startTime: t } })); }} /></div>}
         {destPc && (() => { const m0 = portCallMeta?.[destPc] || {}; const un = m0.durUn || "h"; const hh = Number(m0.duration) || 24; const val = un === "d" ? Math.round(hh / 24 * 100) / 100 : hh;
@@ -7224,7 +7231,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     const filtrosV = (
       <div className="g-panel" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
         <button className={"g-btn g-keep" + (vf.modo === "matriz" ? " primary" : "")} onClick={() => setVf((p) => ({ ...p, modo: "matriz" }))}>Matriz</button>
-        <button className={"g-btn g-keep" + (vf.modo === "doc" ? " primary" : "")} onClick={() => setVf((p) => ({ ...p, modo: "doc" }))}>⚓ Docagem × Janela</button>
+        <button className={"g-btn g-keep" + (vf.modo === "doc" ? " primary" : "")} onClick={() => setVf((p) => ({ ...p, modo: "doc" }))}>⚓ Docagem × Parada Técnica</button>
         <div className="g-field" style={{ margin: 0 }}><label>Área</label><MultiSelectStatus options={areasOp} selected={vf.areas} onChange={(v) => setVf((p) => ({ ...p, areas: v }))} /></div>
         <div className="g-field" style={{ margin: 0 }}><label>Origem</label><MultiSelectStatus options={FUNIL_ORIGENS} selected={vf.origens} onChange={(v) => setVf((p) => ({ ...p, origens: v }))} /></div>
         <div className="g-field" style={{ margin: 0 }}><label>Etapa</label><MultiSelectStatus options={["Para analisar", "Para programar", "Programado"]} selected={vf.etapas} onChange={(v) => setVf((p) => ({ ...p, etapas: v }))} /></div>
@@ -7248,7 +7255,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       return <>{filtrosV}
         <div className="g-panel">
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 2 }}>
-            <div style={{ fontWeight: 800, fontSize: 14 }}>⚓ O que pode ser feito no Porto ou na Parada Técnica</div>
+            <div style={{ fontWeight: 800, fontSize: 14 }}>⚓ Docagem × Parada Técnica — o que pode ser feito no Porto ou na Parada Técnica</div>
             <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
               <button className={"g-btn g-keep" + (!todosDoc ? " primary" : "")} onClick={() => setVf((p) => ({ ...p, docTodas: false }))}>Somente Docagem</button>
               <button className={"g-btn g-keep" + (todosDoc ? " primary" : "")} onClick={() => setVf((p) => ({ ...p, docTodas: true }))}>Todas as manutenções</button>
@@ -7268,7 +7275,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           </div>
         </div>
         <div className="g-panel"><b>{gSel ? gSel[0] : "Porto + Parada Técnica"}</b> <span className="g-muted">· {lista.length} itens · {horas(lista)} h</span>
-          <table className="g-table" style={{ marginTop: 6 }}><thead><tr><th>Manutenção</th><th>Origem</th><th>Decisão</th><th>Impacto</th><th>Área</th><th>Duração (h)</th><th>Material</th><th>Etapa</th><th>Port Call</th></tr></thead><tbody>
+          <table className="g-table" style={{ marginTop: 6 }}><thead><tr><th>Manutenção</th><th>Origem</th><th>Decisão</th><th>Impacto</th><th>Área</th><th>Duração (h)</th><th>Material</th><th>Etapa</th><th>Programação</th></tr></thead><tbody>
             {lista.map((r) => <tr key={r.key} className="tbl-row" style={{ cursor: "pointer" }} onClick={() => setSel(r.key)}><td style={{ whiteSpace: "normal" }}><b>{r.nome}</b></td><td>{r.origem}</td><td style={{ whiteSpace: "normal" }}>{r.decs.join(" + ") || "—"}</td><td>{r.impacto && r.impacto !== "—" ? r.impacto : "—"}</td><td style={{ whiteSpace: "normal" }}>{r.area || "—"}</td><td>{Math.round(Number(durEfH(r.decs, r.duracaoH)) || 0)}</td><td>{r.material ? "Sim" : "Não"}</td><td>{etapaDe(r)}</td><td style={{ whiteSpace: "normal" }}>{pcTxt(r) || "—"}</td></tr>)}
           </tbody></table></div>
         {drawer}</>;
@@ -7290,7 +7297,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           <div className="g-muted" style={{ fontSize: 11.5, marginTop: 8 }}>Cada célula: quantidade de itens, horas estimadas e críticos. Itens com mais de uma decisão ou categoria aparecem em cada uma. Clique numa célula para ver a lista. Vermelho = 3 ou mais críticos.</div>
         </div>
         {sel && <div className="g-panel"><b>{vf.cel[0]} × {vf.cel[1]}</b> <span className="g-muted">· {sel.length} itens</span>
-          <table className="g-table" style={{ marginTop: 6 }}><thead><tr><th>Manutenção</th><th>Origem</th><th>Impacto</th><th>Área</th><th>Etapa</th><th>Port Call</th></tr></thead><tbody>
+          <table className="g-table" style={{ marginTop: 6 }}><thead><tr><th>Manutenção</th><th>Origem</th><th>Impacto</th><th>Área</th><th>Etapa</th><th>Programação</th></tr></thead><tbody>
             {sel.map((r) => <tr key={r.key} className="tbl-row" style={{ cursor: "pointer" }} onClick={() => setSel(r.key)}><td style={{ whiteSpace: "normal" }}><b>{r.nome}</b></td><td><span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: ORIG_COR[r.origem] || "#64748b", color: "#fff" }}>{r.origem}</span></td><td>{r.impacto && r.impacto !== "—" ? r.impacto : "—"}</td><td>{r.area || "—"}</td><td>{etapaDe(r)}</td><td>{pcTxt(r) || "—"}</td></tr>)}
           </tbody></table></div>}
         {drawer}</>;
