@@ -245,6 +245,7 @@ app.get("/api/state", async (req, res) => {
     const data = bruto ? { ...bruto } : bruto;    /* cópia: nunca altera o que está guardado */
     if (data && Array.isArray(data.matReqs)) data.matReqs = canonMat(data.matReqs);
     if (data) delete data.users;                 /* usuários/senhas nunca vão por aqui */
+    if (data) delete data.auditLog;              /* o histórico tem rota própria (/api/log) */
     res.json({ data });
   } catch (err) {
     console.error(err);
@@ -323,6 +324,51 @@ app.put("/api/usuarios", soAdmin, async (req, res) => {
 });
 
 let filaSalvar = Promise.resolve();
+
+/* ============================================================
+   HISTÓRICO (log de auditoria) — quem criou, alterou e excluiu; permite restaurar excluídos.
+   Calculado no servidor comparando o que já estava salvo com o que chegou. Guardado em "auditLog".
+   ============================================================ */
+const COLS_LOG = ["workPackages", "planningItems", "docagemItems", "materials", "payments", "serviceInvoices", "portcallReqs", "reparoItens", "certificacoes", "tmFailures"];
+const LOG_MAX = 1500, LOG_BYTES = 6 * 1024 * 1024;
+const ehMeta = (k) => k.startsWith("_cri") || k.startsWith("_alt");
+const semMeta = (o) => { const r = {}; for (const k of Object.keys(o)) if (!ehMeta(k)) r[k] = o[k]; return r; };
+const nomeItem = (o) => String(o.nome || o.name || o.descricao || o.titulo || o.item || o.id || "").slice(0, 140);
+function auditar(atual, data, user) {
+  const quem = String(user.name || user.username || "?"); const t = new Date().toISOString(); const novas = [];
+  for (const col of COLS_LOG) {
+    const novo = data[col]; const velho = atual[col];
+    if (!Array.isArray(novo) || !Array.isArray(velho)) continue;
+    const mv = new Map(); for (const x of velho) if (x && x.id != null) mv.set(String(x.id), x);
+    const vistos = new Set(); const add = [], mod = [];
+    for (let i = 0; i < novo.length; i++) {
+      const x = novo[i]; if (!x || typeof x !== "object" || x.id == null) continue;
+      const id = String(x.id); vistos.add(id); const v = mv.get(id);
+      if (!v) { novo[i] = { ...semMeta(x), _criadoPor: quem, _criadoEm: t }; add.push({ id, nome: nomeItem(x) }); continue; }
+      const a = semMeta(v), b = semMeta(x);
+      if (JSON.stringify(a) === JSON.stringify(b)) { const m = { ...b }; for (const k of Object.keys(v)) if (ehMeta(k)) m[k] = v[k]; novo[i] = m; continue; }
+      const campos = {}; let n = 0;
+      for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+        const ja = JSON.stringify(a[k]), jb = JSON.stringify(b[k]); if (ja === jb) continue; n++;
+        if (n <= 40) campos[k] = ((ja || "").length <= 1500 && (jb || "").length <= 1500) ? [a[k] === undefined ? null : a[k], b[k] === undefined ? null : b[k]] : null;
+      }
+      const m = { ...b }; for (const k of Object.keys(v)) if (k.startsWith("_cri")) m[k] = v[k]; m._altPor = quem; m._altEm = t; novo[i] = m;
+      mod.push({ id, nome: nomeItem(x), campos, n });
+    }
+    const del = velho.filter((x) => x && x.id != null && !vistos.has(String(x.id))).map((x) => ({ id: String(x.id), nome: nomeItem(x), obj: x }));
+    if (add.length) novas.push({ t, user: quem, col, tipo: "add", itens: add.slice(0, 500), total: add.length });
+    if (del.length) novas.push({ t, user: quem, col, tipo: "del", itens: del.slice(0, 500), total: del.length });
+    if (mod.length) novas.push({ t, user: quem, col, tipo: "mod", itens: mod.slice(0, 200), total: mod.length });
+  }
+  if (!novas.length) return null;
+  let log = [...novas, ...(Array.isArray(atual.auditLog) ? atual.auditLog : [])].slice(0, LOG_MAX);
+  while (log.length > 20 && JSON.stringify(log).length > LOG_BYTES) log = log.slice(0, Math.floor(log.length * 0.85));
+  return log;
+}
+app.get("/api/log", async (req, res) => {
+  try { const st = (await getState()) || {}; res.json({ log: Array.isArray(st.auditLog) ? st.auditLog : [] }); }
+  catch (e) { console.error(e); res.status(500).json({ error: "Falha ao carregar o histórico." }); }
+});
 app.put("/api/state", (req, res) => { filaSalvar = filaSalvar.then(() => salvarEstado(req, res)).catch(() => {}); });
 async function salvarEstado(req, res) {
   try {
@@ -362,6 +408,8 @@ async function salvarEstado(req, res) {
       data.tmBordo = r.rows; data.bordoDeleted = r.deleted;
       extra = { ...extra, tmBordo: r.rows, bordoDeleted: r.deleted };
     }
+    delete data.auditLog;
+    try { const lg = auditar(atualCache || (await getState()) || {}, data, req.user); if (lg) data.auditLog = lg; } catch (e) { console.error("[genesis] auditoria:", e.message); }
     await setState(data);
     res.json({ ok: true, ...extra });
   } catch (err) {
