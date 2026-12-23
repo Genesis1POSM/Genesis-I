@@ -6031,7 +6031,8 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   const listaDoc = lista.filter((r) => r.cats.includes("Docagem"));
   const exportarTabela = () => {
     const ordO2 = (o) => { const i = FUNIL_ORIGENS.indexOf(o); return i < 0 ? 99 : i; };
-    const ordenadas = [...rows].sort((a, b) => ordO2(a.origem) - ordO2(b.origem));
+    const rowsX = marc.size ? rows.filter((r) => marc.has(r.key)) : rows; /* com seleção: só os selecionados; sem seleção: tudo */
+    const ordenadas = [...rowsX].sort((a, b) => ordO2(a.origem) - ordO2(b.origem));
     const br = (d) => { const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : ""; };
     const mapa = ordenadas.flatMap((r) => {
       const w = r.raw || {}; const ap = aprovsDe(w).filter((a) => a.nome || a.data); const cmps = compsDe(w);
@@ -6070,7 +6071,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     ws3["!cols"] = [16, 40, 14, 36, 20, 18, 12, 12, 36, 14, 12, 14, 24].map((w) => ({ wch: w }));
     XLSX.utils.book_append_sheet(wb, ws3, "Cronograma");
     /* aba Categoria × Decisão (itens em aberto) */
-    const abertosX = rows.filter(funilAberto); const CATSX = [...FUNIL_CATEGORIAS, "Sem categoria"], DECSX = [...FUNIL_DECISOES, "Sem decisão"];
+    const abertosX = rowsX.filter(funilAberto); const CATSX = [...FUNIL_CATEGORIAS, "Sem categoria"], DECSX = [...FUNIL_DECISOES, "Sem decisão"];
     const matrizX = CATSX.map((c) => { const linha = { "Categoria": c }; DECSX.forEach((d) => { const l = abertosX.filter((r) => (r.cats.length ? r.cats : ["Sem categoria"]).includes(c) && (r.decs.length ? r.decs : ["Sem decisão"]).includes(d)); linha[d] = l.length ? `${l.length} (${l.filter((r) => r.impacto === "Crítico").length} crít.)` : ""; }); linha["Total"] = abertosX.filter((r) => (r.cats.length ? r.cats : ["Sem categoria"]).includes(c)).length; return linha; });
     const ws4 = XLSX.utils.json_to_sheet(matrizX); ws4["!cols"] = [18, 16, 16, 16, 16, 20, 16, 10].map((w) => ({ wch: w }));
     XLSX.utils.book_append_sheet(wb, ws4, "Categoria x Decisão");
@@ -6089,7 +6090,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       <div className="g-field"><label>Área / localização</label><MultiSelectStatus options={[...new Set(rows.map((r) => String(r.area || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt")).concat("Sem área")} selected={f.areas} onChange={(v) => setF((p) => ({ ...p, areas: v }))} /></div>
       <div className="g-field"><label>Material?</label><MultiSelectStatus options={["Sim", "Não"]} selected={f.mats} onChange={(v) => setF((p) => ({ ...p, mats: v }))} /></div>
       {comDec && <div className="g-field"><label>Decisão</label><select value={f.dec} onChange={(e) => setF((p) => ({ ...p, dec: e.target.value }))}>{["Todas", "Sem decisão", ...FUNIL_DECISOES].map((o) => <option key={o}>{o}</option>)}</select></div>}
-      <div className="g-field" style={{ marginLeft: "auto", justifyContent: "flex-end" }}><button className="g-btn g-keep" onClick={exportarTabela} title="Exporta todos os itens (sem aplicar os filtros) no mesmo formato do modelo de importação">📊 Exportar tabela (Excel)</button></div>
+      <div className="g-field" style={{ marginLeft: "auto", justifyContent: "flex-end" }}><button className="g-btn g-keep" onClick={exportarTabela} title="Sem nada selecionado exporta todos os itens; com itens selecionados exporta só eles (mesmo formato do modelo de importação)">📊 {marc.size ? `Exportar selecionados (${marc.size})` : "Exportar tabela (Excel)"}</button></div>
     </div>
   );
 
@@ -7203,7 +7204,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       <div className="g-field"><label>Material?</label><MultiSelectStatus options={["Sim", "Não"]} selected={f.mats} onChange={(v) => setF((p) => ({ ...p, mats: v }))} /></div>
       <div className="g-field" style={{ flexBasis: "100%", justifyContent: "center", alignItems: "center", flexDirection: "row", gap: 8 }}>
         <button className="g-btn g-keep" onClick={() => { setReportFn && setReportFn(null); setExportXlsxFn && setExportXlsxFn(null); setStage("crono"); }}>📅 Cronograma por Port Call</button>
-        <button className="g-btn g-keep" onClick={exportarTabela} title="Exporta todos os itens no formato do modelo de importação">📊 Exportar tabela (Excel)</button>
+        <button className="g-btn g-keep" onClick={exportarTabela} title="Sem nada selecionado exporta todos os itens; com itens selecionados exporta só eles (formato do modelo de importação)">📊 {marc.size ? `Exportar selecionados (${marc.size})` : "Exportar tabela (Excel)"}</button>
       </div>
     </div>
   );
