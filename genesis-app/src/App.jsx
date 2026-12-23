@@ -5928,13 +5928,13 @@ function montarTarefas(rows) {
     const w = r.raw || {}; const fr = frenteDeOrigem(r.origem); const lista = []; let prev = null;
     acoesDe(w).forEach((a) => {
       const ini = a.ini || a.prazo; const fim0 = a.prazo || a.ini; if (!ini) return;
-      const t = { id: a.id, rowKey: r.key, item: r.nome, origem: r.origem, frente: fr, tipo: "acao", txt: a.txt || "(sem nome)", resp: a.resp || "", ini, fim: fim0 < ini ? ini : fim0, status: a.status || "Pendente", dep: [] };
+      const t = { id: a.id, rowKey: r.key, item: r.nome, origem: r.origem, frente: fr, tipo: "acao", txt: a.txt || "(sem nome)", resp: a.resp || r.empresa || "", ini, fim: fim0 < ini ? ini : fim0, status: a.status || "Pendente", dep: [] };
       if (a.dep === "none") { /* sem dependência */ } else if (a.dep) t.dep = [a.dep]; else if (prev) t.dep = [prev.id];
       lista.push(t); prev = t;
     });
     const ultima = [...lista].sort((x, y) => String(y.fim).localeCompare(String(x.fim)))[0];
     (r.execs || []).filter((e) => e.pc && e.ini && e.fim).forEach((e) => {
-      lista.push({ id: e.id, rowKey: r.key, item: r.nome, origem: r.origem, frente: fr, tipo: "exec", txt: "Executar no Port Call", resp: "", ini: e.ini.slice(0, 10), fim: e.fim.slice(0, 10), status: Number(e.pct) >= 100 ? "Concluída" : "Pendente", dep: ultima ? [ultima.id] : [], pc: e.pc });
+      lista.push({ id: e.id, rowKey: r.key, item: r.nome, origem: r.origem, frente: fr, tipo: "exec", txt: "Executar no Port Call", resp: r.empresa || "", ini: e.ini.slice(0, 10), fim: e.fim.slice(0, 10), status: Number(e.pct) >= 100 ? "Concluída" : "Pendente", dep: ultima ? [ultima.id] : [], pc: e.pc });
     });
     lista.forEach((t) => tarefas.push(t));
   });
@@ -6041,7 +6041,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
         "Manutenção": r.nome, "Origem": r.origem, "Categoria": (r.cats || []).join(", "), "Área / localização": r.area || "", "Empresa": r.empresa || "", "Plano de ação": r.plano || "",
         "Impacto": r.impacto === "—" ? "" : r.impacto, "Material?": r.material ? "Sim" : "Não",
         "GEN": w.matGnsi || "", "Criação GEN": br(w.matGnsiData), "RC": w.matRc || "", "Criação RC": br(w.matRcData), "PO": r.po || "", "Criação PO": br(w.matPoData),
-        "ETA material": br(w.matEta), "Material recebido?": w.matRecebido ? "Sim" : (r.material ? "Não" : ""), "Material recebido em": br(w.matRecebidoData), "Aprovadores (nome)": ap.map((a) => a.nome || "").join("; "), "Data aprovação": ap.map((a) => br(a.data)).join("; "), "Vínculo": w.vinculo || "", "Status": r.status || "", "Decisão": (r.decs || []).join(" + "), "Duração (h)": r.duracaoH || "", "Serviço: Contrato ou Spot?": w.svcContrato === "Sim" ? "Contrato" : w.svcContrato === "Não" ? "Spot" : "", "Serviço: RC": w.svcRc || "", "Serviço: Criação RC": br(w.svcRcData), "Serviço: MD enviada?": w.svcMd || "", "Serviço: Data MD": br(w.svcMdData), "Serviço: Empresa": w.svcEmpresa || "", "Serviço: Condicionado ao material?": w.svcCond ? "Sim" : "", "Serviço: Observação": w.svcObs || "", "Tem especificações": specAtiva(w) ? "Sim" : "Não",
+        "ETA material": br(w.matEta), "Material recebido?": w.matRecebido ? "Sim" : (r.material ? "Não" : ""), "Material recebido em": br(w.matRecebidoData), "Aprovadores (nome)": ap.map((a) => a.nome || "").join("; "), "Data aprovação": ap.map((a) => br(a.data)).join("; "), "Vínculo": w.vinculo || "", "Status": r.status || "", "Decisão": (r.decs || []).join(" + "), "Duração (h)": r.duracaoH || "", "Serviço: Contrato ou Spot?": w.svcContrato === "Sim" ? "Contrato" : w.svcContrato === "Não" ? "Spot" : "", "Serviço: RC": w.svcRc || "", "Serviço: Criação RC": br(w.svcRcData), "Serviço: MD enviada?": w.svcMd || "", "Serviço: Data MD": br(w.svcMdData), "Serviço: Empresa": r.empresa || w.svcEmpresa || "", "Serviço: Condicionado ao material?": w.svcCond ? "Sim" : "", "Serviço: Observação": w.svcObs || "", "Tem especificações": specAtiva(w) ? "Sim" : "Não",
         ...specCols(cmps[0]), "ID (não alterar)": r.src === "V" ? r.refKey : r.id,
       };
       return [main, ...cmps.slice(1).map((c) => ({ "Manutenção": r.nome, ...specCols(c), "ID (não alterar)": main["ID (não alterar)"] }))];
@@ -6207,7 +6207,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       ["Serviço: Contrato ou Spot?", "Contrato = empresa já em contrato (não precisa de RC nem MD). Spot = serviço sem contrato (preencher RC, MD e empresa)."],
       ["Serviço: RC / Criação RC", "Só quando NÃO há contrato: número da RC e a data em que foi criada (dd/mm/aaaa)"],
       ["Serviço: MD enviada? / Data MD", "Sim / Não e a data do envio da MD (dd/mm/aaaa)"],
-      ["Serviço: Empresa", "Empresa indicada/acionada para o serviço"],
+      ["Serviço: Empresa", "Espelho da coluna Empresa (é a mesma empresa do item). Só é usada se a coluna Empresa estiver vazia."],
       ["Serviço: Condicionado ao material?", "Sim = o serviço só pode ser feito quando o material chegar"],
       ["Serviço: Observação", "Texto livre (ex.: aguardando chegada do GEN 1234 para iniciar)"],
       ["Tem especificações", "Sim / Não — abre ou esconde o bloco de especificações do item"],
@@ -6288,7 +6288,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           if (tem(row, "Serviço: Criação RC")) svc.svcRcData = dtIso(g(row, "Serviço: Criação RC"));
           if (tem(row, "Serviço: MD enviada?")) svc.svcMd = sn("Serviço: MD enviada?");
           if (tem(row, "Serviço: Data MD")) svc.svcMdData = dtIso(g(row, "Serviço: Data MD"));
-          if (tem(row, "Serviço: Empresa")) svc.svcEmpresa = g(row, "Serviço: Empresa");
+          if (tem(row, "Serviço: Empresa") && g(row, "Serviço: Empresa") && !g(row, "Empresa")) svc.empresa = g(row, "Serviço: Empresa");
           if (tem(row, "Serviço: Condicionado ao material?")) svc.svcCond = sn("Serviço: Condicionado ao material?") === "Sim";
           if (tem(row, "Serviço: Observação")) svc.svcObs = g(row, "Serviço: Observação");
           const poV = g(row, "PO"); const matTxt = nn(g(row, "Material?", "Precisa de material"));
@@ -6607,7 +6607,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
         </div>
         <div className="g-table-wrap">
           <table className="g-table tbl-modern">
-            <thead><tr><th style={{ width: 70 }}>Ordem</th><th style={{ minWidth: 210 }}>Manutenção</th><th style={{ minWidth: 110 }}>Empresa</th><th style={{ minWidth: 175 }}>Início</th><th style={{ minWidth: 175 }}>Fim</th><th style={{ minWidth: 90 }}>% neste Port Call</th><th style={{ minWidth: 190 }}>Escopo total (acumulado)</th><th style={{ minWidth: 140 }}>Data do Port Call</th><th>Situação</th><th></th></tr></thead>
+            <thead><tr><th style={{ width: 70 }}>Ordem</th><th style={{ minWidth: 210 }}>Manutenção</th><th style={{ minWidth: 110 }}>Empresa (responsável)</th><th style={{ minWidth: 175 }}>Início</th><th style={{ minWidth: 175 }}>Fim</th><th style={{ minWidth: 90 }}>% neste Port Call</th><th style={{ minWidth: 190 }}>Escopo total (acumulado)</th><th style={{ minWidth: 140 }}>Data do Port Call</th><th>Situação</th><th></th></tr></thead>
             <tbody>
               {itens.map(({ r, e }, i) => {
                 const fora = e.fim && e.fim > toLocalStr(janIni + dur * 3600000);
@@ -6927,7 +6927,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
                 {fld("MD enviado?", <select style={inp} value={w.svcMd || ""} onChange={(e) => set(r, { svcMd: e.target.value })}><option value="">—</option><option>Sim</option><option>Não</option></select>, { width: 120 })}
                 {w.svcMd === "Sim" && campM("Data do envio da MD", w.svcMdData, "svcMdData", "date")}
               </div>
-              <div style={{ display: "flex", gap: 8 }}>{campM("Empresa", w.svcEmpresa, "svcEmpresa")}</div>
+              <div style={{ display: "flex", gap: 8 }}>{campM("Empresa (a mesma do item)", r.empresa || w.svcEmpresa, "empresa")}</div>
             </>}
           </div>}
           {r.material && <>
@@ -6983,7 +6983,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       if (ls.contrato) pt.svcContrato = ls.contrato;
       if (ls.contrato === "Sim") Object.assign(pt, { svcRc: "", svcRcData: "", svcMd: "", svcMdData: "" });
       else { if (ls.rc) pt.svcRc = ls.rc; if (ls.rcD) pt.svcRcData = ls.rcD; if (ls.md) pt.svcMd = ls.md; if (ls.mdD) pt.svcMdData = ls.mdD; }
-      if (ls.empresa) pt.svcEmpresa = ls.empresa;
+      if (ls.empresa) pt.empresa = ls.empresa;
       if (Object.keys(pt).length) set(r, pt);
     });
     setLs(LS0);
@@ -7092,7 +7092,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
                         {(r.raw || {})._altPor && <span title={`Última alteração: ${r.raw._altPor} em ${fmtDH(r.raw._altEm)}`} className="g-muted" style={{ fontSize: 10.5, marginRight: 4 }}>✏ {r.raw._altPor}</span>}
                         {r.material && (() => { const w3 = r.raw || {}; const rec = !!w3.matRecebido; return <span title={rec ? "Material recebido" + (w3.matRecebidoData ? " em " + isoBR(w3.matRecebidoData) : "") : w3.matEta ? "ETA " + isoBR(w3.matEta) : "Material pendente"} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: rec ? "#d1fae5" : "#fff3d6", color: rec ? "#047857" : "#9a6200", marginRight: 4 }}>{rec ? "✔ Material recebido" : w3.matEta ? "Material · ETA " + isoBR(w3.matEta).slice(0, 5) : "Material"}</span>; })()}
                         {(r.raw || {}).svcCond && <span title={(r.raw || {}).svcObs || "Serviço condicionado à chegada do material"} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#ffedd5", color: "#c2410c", marginRight: 4 }}>⏳ Aguarda material</span>}
-                        {(!r.material || (r.raw || {}).svcCond) && (() => { const w2 = r.raw || {}; const c = w2.svcContrato; const pend = c === "Não" && !(w2.svcRc && w2.svcMd === "Sim" && w2.svcEmpresa); const txt = c === "Sim" ? "🛠 Contrato" : c === "Não" ? (pend ? "🛠 Spot · pendente" : "🛠 Spot") : "🛠 Serviço"; return <span title={c === "Não" ? `RC: ${w2.svcRc || "—"} · MD: ${w2.svcMd === "Sim" ? "enviada" + (w2.svcMdData ? " em " + isoBR(w2.svcMdData) : "") : "não enviada"} · Empresa: ${w2.svcEmpresa || "—"}` : "Item sem material = serviço"} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: c === "Não" ? (pend ? "#fef3c7" : "#fce7f3") : c === "Sim" ? "#dcfce7" : "#e5e7eb", color: c === "Não" ? (pend ? "#b45309" : "#9d174d") : c === "Sim" ? "#166534" : "#374151", marginRight: 4 }}>{txt}</span>; })()}
+                        {(!r.material || (r.raw || {}).svcCond) && (() => { const w2 = r.raw || {}; const c = w2.svcContrato; const pend = c === "Não" && !(w2.svcRc && w2.svcMd === "Sim" && (r.empresa || w2.svcEmpresa)); const txt = c === "Sim" ? "🛠 Contrato" : c === "Não" ? (pend ? "🛠 Spot · pendente" : "🛠 Spot") : "🛠 Serviço"; return <span title={c === "Não" ? `RC: ${w2.svcRc || "—"} · MD: ${w2.svcMd === "Sim" ? "enviada" + (w2.svcMdData ? " em " + isoBR(w2.svcMdData) : "") : "não enviada"} · Empresa: ${r.empresa || w2.svcEmpresa || "—"}` : "Item sem material = serviço"} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: c === "Não" ? (pend ? "#fef3c7" : "#fce7f3") : c === "Sim" ? "#dcfce7" : "#e5e7eb", color: c === "Não" ? (pend ? "#b45309" : "#9d174d") : c === "Sim" ? "#166534" : "#374151", marginRight: 4 }}>{txt}</span>; })()}
                         {specAtiva(r.raw) && temSpec(r.raw) && <span title="Tem especificações do componente" style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#dbeafe", color: "#1d4ed8", marginRight: 4 }}>📋 Ficha{compsDe(r.raw).filter((c) => !compVazio(c)).length > 1 ? ` ×${compsDe(r.raw).filter((c) => !compVazio(c)).length}` : ""}</span>}
                         {q.total > 0 && <span title={q.atras ? `${q.atras} ação(ões) atrasada(s)` : "Plano de ação"} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: q.atras ? "#fee2e2" : q.ok === q.total ? "#d1fae5" : "#fef3c7", color: q.atras ? "#b91c1c" : q.ok === q.total ? "#047857" : "#b45309" }}>✅ {q.ok}/{q.total}{q.atras ? " ⚠" : ""}</span>}
                         {specAtiva(r.raw) && !temSpec(r.raw) && <span title="Marcado como necessário, mas a ficha ainda não foi preenchida" style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#fef3c7", color: "#b45309", marginRight: 4 }}>📋 Ficha pendente</span>}
@@ -7380,7 +7380,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           ["doc", "🚢 Somente Docagem (estaleiro)", "Itens decididos apenas para a Docagem", base.filter((r) => r.decs.includes("Docagem") && !r.decs.includes("Porto") && !r.decs.includes("Parada Técnica")), "#7c3aed"]].map(([gk, tit, sub, L, cor]) => {
           const motivos = (r) => { const w = r.raw || {}; const m = [];
             const servico = !r.material || w.svcCond;
-            if (servico && w.svcContrato === "Não" && !(w.svcRc && w.svcMd === "Sim" && w.svcEmpresa)) m.push("Spot pendente");
+            if (servico && w.svcContrato === "Não" && !(w.svcRc && w.svcMd === "Sim" && (r.empresa || w.svcEmpresa))) m.push("Spot pendente");
             if (servico && w.svcContrato !== "Sim" && w.svcContrato !== "Não") m.push("Contrato/Spot não definido");
             if (r.material && !w.matRecebido) m.push("Material pendente");
             if (specAtiva(w) && !temSpec(w)) m.push("Especificação pendente");
