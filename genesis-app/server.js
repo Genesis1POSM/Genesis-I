@@ -52,7 +52,7 @@ const DATABASE_URL = process.env.DATABASE_URL;
      so `npm start` still works for a quick local test — but this
      mode does NOT persist across server restarts.
    ============================================================ */
-let getState, setState, getSecret;
+let getState, setState, getSecret, getLog, setLog;
 
 if (DATABASE_URL) {
   const { default: pg } = await import("pg");
@@ -121,12 +121,23 @@ if (DATABASE_URL) {
     );
     return merged;
   };
+  /* histórico em tabela própria: não engorda a linha principal (que é regravada inteira a cada salvamento) */
+  await pool.query("CREATE TABLE IF NOT EXISTS app_log (id INT PRIMARY KEY DEFAULT 1, data JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+  getLog = async () => {
+    const { rows } = await consulta("SELECT data FROM app_log WHERE id = 1");
+    if (rows[0]) return Array.isArray(rows[0].data) ? rows[0].data : [];
+    const st = await getState(); return Array.isArray(st && st.auditLog) ? st.auditLog : [];   /* migra o que já estava na linha principal */
+  };
+  setLog = async (log) => {
+    await consulta(`INSERT INTO app_log (id, data, updated_at) VALUES (1, $1::jsonb, now()) ON CONFLICT (id) DO UPDATE SET data = $1::jsonb, updated_at = now()`, [JSON.stringify(log).replace(/\\u0000/g, "")]);
+  };
   console.log("[genesis] Persistência: PostgreSQL conectado.");
 } else {
   let memory = null; const segMem = process.env.SESSION_SECRET || crypto.randomBytes(48).toString("hex");
   getSecret = async () => segMem;
   getState = async () => memory;
   setState = async (partial) => { memory = { ...(memory || {}), ...partial }; return memory; };
+  let logMem = null; getLog = async () => logMem || (Array.isArray(memory && memory.auditLog) ? memory.auditLog : []); setLog = async (l) => { logMem = l; };
   console.warn("[genesis] AVISO: DATABASE_URL não definida — usando memória local (não persiste entre reinícios do servidor).");
 }
 
@@ -334,7 +345,7 @@ const LOG_MAX = 1500, LOG_BYTES = 6 * 1024 * 1024;
 const ehMeta = (k) => k.startsWith("_cri") || k.startsWith("_alt");
 const semMeta = (o) => { const r = {}; for (const k of Object.keys(o)) if (!ehMeta(k)) r[k] = o[k]; return r; };
 const nomeItem = (o) => String(o.nome || o.name || o.descricao || o.titulo || o.item || o.id || "").slice(0, 140);
-function auditar(atual, data, user) {
+function auditar(atual, data, user, logAtual) {
   const quem = String(user.name || user.username || "?"); const t = new Date().toISOString(); const novas = [];
   for (const col of COLS_LOG) {
     const novo = data[col]; const velho = atual[col];
@@ -361,12 +372,12 @@ function auditar(atual, data, user) {
     if (mod.length) novas.push({ t, user: quem, col, tipo: "mod", itens: mod.slice(0, 200), total: mod.length });
   }
   if (!novas.length) return null;
-  let log = [...novas, ...(Array.isArray(atual.auditLog) ? atual.auditLog : [])].slice(0, LOG_MAX);
+  let log = [...novas, ...(Array.isArray(logAtual) ? logAtual : [])].slice(0, LOG_MAX);
   while (log.length > 20 && JSON.stringify(log).length > LOG_BYTES) log = log.slice(0, Math.floor(log.length * 0.85));
   return log;
 }
 app.get("/api/log", async (req, res) => {
-  try { const st = (await getState()) || {}; res.json({ log: Array.isArray(st.auditLog) ? st.auditLog : [] }); }
+  try { res.json({ log: await getLog() }); }
   catch (e) { console.error(e); res.status(500).json({ error: "Falha ao carregar o histórico." }); }
 });
 app.put("/api/state", (req, res) => { filaSalvar = filaSalvar.then(() => salvarEstado(req, res)).catch(() => {}); });
@@ -409,7 +420,9 @@ async function salvarEstado(req, res) {
       extra = { ...extra, tmBordo: r.rows, bordoDeleted: r.deleted };
     }
     delete data.auditLog;
-    try { const lg = auditar(atualCache || (await getState()) || {}, data, req.user); if (lg) data.auditLog = lg; } catch (e) { console.error("[genesis] auditoria:", e.message); }
+    let lgNovo = null;
+    try { lgNovo = auditar(atualCache || (await getState()) || {}, data, req.user, await getLog()); } catch (e) { console.error("[genesis] auditoria:", e.message); }
+    if (lgNovo) { try { await setLog(lgNovo); if (atualCache && atualCache.auditLog) data.auditLog = undefined; } catch (e) { console.error("[genesis] histórico:", e.message); } }
     await setState(data);
     res.json({ ok: true, ...extra });
   } catch (err) {
