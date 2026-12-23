@@ -7338,7 +7338,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     const itemLinha = (r) => ({ "Manutenção": r.nome, "Origem": r.origem, "Categoria": catsR(r).join(" + "), "Decisão": nomeDecs(r), "Impacto": r.impacto && r.impacto !== "—" ? r.impacto : "", "Área": r.area || "", "Etapa": etapaDe(r), "Duração (h)": Math.round(Number(durEfH(r.decs, r.duracaoH)) || 0), "Material?": r.material ? "Sim" : "Não", "Programação": pcTxt(r) });
     const exportarVisao = () => {
       const wb = XLSX.utils.book_new();
-      ["Porto", "Parada Técnica", "Docagem"].forEach((d) => { const l = base.filter((r) => r.decs.includes(d)); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(l.length ? l.map(itemLinha) : [{ "Manutenção": "(nenhum item)" }]), d); });
+      [["Porto + Parada Técnica", (r) => r.decs.includes("Porto") || r.decs.includes("Parada Técnica")], ["Somente Docagem", (r) => r.decs.includes("Docagem") && !r.decs.includes("Porto") && !r.decs.includes("Parada Técnica")]].forEach(([d, f]) => { const l = base.filter(f); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(l.length ? l.map(itemLinha) : [{ "Manutenção": "(nenhum item)" }]), d); });
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(base.map(itemLinha)), "Itens");
       const univ = base.filter((r) => r.cats.includes("Docagem"));
       const pt = univ.filter((r) => r.decs.includes("Porto") || r.decs.includes("Parada Técnica"));
@@ -7375,33 +7375,58 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           <b>Itens por decisão</b> <span className="g-muted" style={{ fontSize: 12 }}>(horas estimadas ao lado)</span>
           <div style={{ marginTop: 8 }}>{porDec.map(([d, l]) => barra(d, l.length, maxD, CORES[d], horas(l) + " h"))}</div>
         </div>
-        {[["Porto", "⚓ Porto", "Itens decididos para serem feitos no Porto"], ["Parada Técnica", "🛠 Parada Técnica", "Itens decididos para a Parada Técnica"], ["Docagem", "🚢 Docagem (estaleiro)", "Itens decididos para a Docagem"]].map(([dec, tit, sub]) => {
-          const L = base.filter((r) => r.decs.includes(dec)); const cor = CORES[dec];
-          const crL = L.filter((r) => r.impacto === "Crítico"); const mp = L.filter((r) => r.material && !(r.raw || {}).matRecebido); const prog = L.filter((r) => (r.execs || []).length);
-          const porCat = [...FUNIL_CATEGORIAS, "Sem categoria"].map((c) => [c, L.filter((r) => catsR(r).includes(c))]);
-          const aL = Object.entries(L.reduce((m, r) => { const a = String(r.area || "").trim() || "Sem área"; (m[a] = m[a] || []).push(r); return m; }, {})).sort((x, y) => y[1].length - x[1].length).slice(0, 5);
+        {[["pp", "⚓🛠 Porto + Parada Técnica", "Itens decididos para o Porto e/ou a Parada Técnica", base.filter((r) => r.decs.includes("Porto") || r.decs.includes("Parada Técnica")), "#0d9488"],
+          ["doc", "🚢 Somente Docagem (estaleiro)", "Itens decididos apenas para a Docagem", base.filter((r) => r.decs.includes("Docagem") && !r.decs.includes("Porto") && !r.decs.includes("Parada Técnica")), "#7c3aed"]].map(([gk, tit, sub, L, cor]) => {
+          const motivos = (r) => { const w = r.raw || {}; const m = [];
+            const servico = !r.material || w.svcCond;
+            if (servico && w.svcContrato === "Não" && !(w.svcRc && w.svcMd === "Sim" && w.svcEmpresa)) m.push("Spot pendente");
+            if (servico && w.svcContrato !== "Sim" && w.svcContrato !== "Não") m.push("Contrato/Spot não definido");
+            if (r.material && !w.matRecebido) m.push("Material pendente");
+            if (specAtiva(w) && !temSpec(w)) m.push("Especificação pendente");
+            return m; };
+          const MOT_COR = { "Spot pendente": "#b45309", "Contrato/Spot não definido": "#6b7280", "Material pendente": "#7c2d12", "Especificação pendente": "#be185d" };
+          const prog = L.filter((r) => (r.execs || []).length); const nao = L.filter((r) => !(r.execs || []).length);
+          const naoM = nao.map((r) => [r, motivos(r)]); const prontos = naoM.filter(([, m]) => !m.length);
+          const MOTS = Object.keys(MOT_COR); const filtro = (vf.mot || {})[gk] || "";
+          const lista = naoM.filter(([, m]) => !filtro || (filtro === "__ok" ? !m.length : m.includes(filtro)));
+          const chip = (t) => <span key={t} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 7px", borderRadius: 10, background: MOT_COR[t] + "22", color: MOT_COR[t], marginRight: 4, whiteSpace: "nowrap" }}>{t}</span>;
+          const crL = L.filter((r) => r.impacto === "Crítico");
           return (
-            <div className="g-panel" key={dec} style={{ borderTop: "4px solid " + cor }}>
+            <div className="g-panel" key={gk} style={{ borderTop: "4px solid " + cor }}>
               <div style={{ fontWeight: 800, fontSize: 14, color: cor }}>{tit} <span className="g-muted" style={{ fontWeight: 400, fontSize: 12 }}>· {sub}</span></div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 10, margin: "8px 0" }}>
                 {kpi("Itens", L.length, horas(L) + " h estimadas", cor)}
-                {kpi("Programados", prog.length, "com Port Call/data", "#2563eb")}
-                {kpi("A programar", L.length - prog.length, "decididos, sem Port Call", "#b45309")}
-                {kpi("Impacto crítico", crL.length, "", "#b91c1c")}
-                {kpi("Material pendente", mp.length, "aguardando chegada", "#7c2d12")}
+                {kpi("Programados", prog.length, L.length ? Math.round(prog.length / L.length * 100) + "% · " + horas(prog) + " h" : "", "#16a34a")}
+                {kpi("Não programados", nao.length, horas(nao) + " h", "#b45309")}
+                {kpi("Prontos p/ programar", prontos.length, "sem nenhuma pendência", "#2563eb")}
+                {kpi("Impacto crítico", crL.length, crL.filter((r) => !(r.execs || []).length).length + " sem programação", "#b91c1c")}
               </div>
-              {L.length === 0 ? <div className="g-muted">Nenhum item com decisão {dec}.</div> : <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 18 }}>
-                <div><b style={{ fontSize: 12.5 }}>Por categoria</b><div style={{ marginTop: 6 }}>{porCat.map(([c, l]) => barra(c, l.length, L.length, cor, horas(l) + " h"))}</div></div>
-                <div><b style={{ fontSize: 12.5 }}>Principais áreas</b><div style={{ marginTop: 6 }}>{aL.map(([a, l]) => barra(a, l.length, aL[0][1].length, cor, horas(l) + " h"))}</div></div>
-              </div>}
-              {L.length > 0 && <details style={{ marginTop: 10 }}><summary style={{ cursor: "pointer", fontWeight: 700, fontSize: 12.5 }}>Ver os {L.length} itens</summary>
-                <table className="g-table" style={{ marginTop: 6 }}><thead><tr><th>Manutenção</th><th>Origem</th><th>Categoria</th><th>Impacto</th><th>Área</th><th>Etapa</th><th>Horas</th></tr></thead><tbody>
-                  {L.map((r) => <tr key={r.key} className="tbl-row" style={{ cursor: "pointer" }} onClick={() => setSel(r.key)}><td style={{ whiteSpace: "normal" }}><b>{r.nome}</b></td><td>{r.origem}</td><td>{catsR(r).join(" + ")}</td><td>{r.impacto || "—"}</td><td>{r.area || "—"}</td><td>{etapaDe(r)}</td><td>{Math.round(Number(durEfH(r.decs, r.duracaoH)) || 0)}</td></tr>)}
-                </tbody></table></details>}
+              {L.length === 0 ? <div className="g-muted">Nenhum item neste grupo.</div> : <>
+                <div style={{ fontWeight: 800, fontSize: 13, margin: "10px 0 4px" }}>✅ Programados ({prog.length})</div>
+                {!prog.length ? <div className="g-muted" style={{ fontSize: 12 }}>Nenhum item programado ainda.</div> : <div style={{ overflowX: "auto", maxHeight: 320, overflowY: "auto" }}><table className="g-table"><thead><tr><th>Manutenção</th><th>Origem</th><th>Port Call / Programação</th><th>Etapa</th><th>Horas</th><th>Pendências</th></tr></thead><tbody>
+                  {[...prog].sort((x, y) => String((x.execs[0] || {}).pc || "").localeCompare(String((y.execs[0] || {}).pc || ""))).map((r) => <tr key={r.key} className="tbl-row" style={{ cursor: "pointer" }} onClick={() => setSel(r.key)}><td style={{ whiteSpace: "normal" }}><b>{r.nome}</b></td><td>{r.origem}</td><td style={{ whiteSpace: "normal" }}>{[...new Set(r.execs.map((e) => e.pc).filter(Boolean))].map((d) => portCallLabel(d)).join(" · ") || "—"}</td><td>{etapaDe(r)}</td><td>{Math.round(Number(durEfH(r.decs, r.duracaoH)) || 0)}</td><td style={{ whiteSpace: "normal" }}>{motivos(r).length ? motivos(r).map(chip) : <span style={{ color: "#16a34a", fontSize: 11.5 }}>✔ sem pendência</span>}</td></tr>)}
+                </tbody></table></div>}
+                <div style={{ fontWeight: 800, fontSize: 13, margin: "14px 0 4px" }}>⏳ Ainda não programados ({nao.length}) — por que não?</div>
+                {nao.length > 0 && <>
+                  <div style={{ marginBottom: 6 }}>
+                    {MOTS.map((t) => barra(t, naoM.filter(([, m]) => m.includes(t)).length, nao.length, MOT_COR[t], horas(naoM.filter(([, m]) => m.includes(t)).map(([r]) => r)) + " h"))}
+                    {barra("Sem pendência (pronto)", prontos.length, nao.length, "#16a34a", horas(prontos.map(([r]) => r)) + " h")}
+                    <div className="g-muted" style={{ fontSize: 11 }}>Um item pode ter mais de um motivo.</div>
+                  </div>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "6px 0" }}>
+                    <button className={"g-btn g-keep" + (!filtro ? " primary" : "")} onClick={() => setVf((p) => ({ ...p, mot: { ...(p.mot || {}), [gk]: "" } }))}>Todos ({nao.length})</button>
+                    {MOTS.map((t) => <button key={t} className={"g-btn g-keep" + (filtro === t ? " primary" : "")} onClick={() => setVf((p) => ({ ...p, mot: { ...(p.mot || {}), [gk]: filtro === t ? "" : t } }))}>{t} ({naoM.filter(([, m]) => m.includes(t)).length})</button>)}
+                    <button className={"g-btn g-keep" + (filtro === "__ok" ? " primary" : "")} onClick={() => setVf((p) => ({ ...p, mot: { ...(p.mot || {}), [gk]: filtro === "__ok" ? "" : "__ok" } }))}>Prontos ({prontos.length})</button>
+                  </div>
+                  <div style={{ overflowX: "auto", maxHeight: 380, overflowY: "auto" }}><table className="g-table"><thead><tr><th>Manutenção</th><th>Origem</th><th>Categoria</th><th>Impacto</th><th>Área</th><th>Horas</th><th>Motivo</th></tr></thead><tbody>
+                    {lista.map(([r, m]) => <tr key={r.key} className="tbl-row" style={{ cursor: "pointer" }} onClick={() => setSel(r.key)}><td style={{ whiteSpace: "normal" }}><b>{r.nome}</b></td><td>{r.origem}</td><td>{catsR(r).join(" + ")}</td><td>{r.impacto || "—"}</td><td>{r.area || "—"}</td><td>{Math.round(Number(durEfH(r.decs, r.duracaoH)) || 0)}</td><td style={{ whiteSpace: "normal" }}>{m.length ? m.map(chip) : <span style={{ color: "#16a34a", fontSize: 11.5 }}>✔ pronto para programar</span>}</td></tr>)}
+                  </tbody></table></div>
+                </>}
+              </>}
             </div>
           );
         })}
-        <div className="g-muted" style={{ fontSize: 11.5 }}>Itens com mais de uma decisão (ex.: Porto + Parada Técnica) aparecem em cada bloco correspondente.</div>
+        <div className="g-muted" style={{ fontSize: 11.5 }}>Itens decididos como Docagem junto com Porto ou Parada Técnica entram no grupo "Porto + Parada Técnica". Motivos: Spot pendente = falta RC, MD enviada ou empresa; Material pendente = material ainda não recebido; Especificação pendente = ficha de componente exigida e não preenchida.</div>
         <div className="g-panel">
           <b>Áreas com mais itens em aberto</b>
           <div style={{ marginTop: 8 }}>{areas.map(([a, l]) => barra(a, l.length, areas[0][1].length, "#2563eb", l.filter((r) => !r.decs.length).length + " s/ decisão"))}</div>
