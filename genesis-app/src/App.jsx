@@ -5982,6 +5982,7 @@ function ChipsLista({ valores, opcoes, onChange, cores, placeholder, vazio }) {
 }
 
 function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planningItems, setPlanningItems, docagemItems, setDocagemItems, allPortCallDates, portCallLabel, portCallMeta, setPortCallMeta, setReportFn, setExportXlsxFn }) {
+  const [marc, setMarc] = useState(() => new Set());
   const hoje = todayISO();
   /* itens do DUE (TM Master) e Failure Reports ainda não mapeados: aparecem na mesma tabela e viram item mapeado assim que o usuário age neles */
   const virtuais = useMemo(() => {
@@ -6745,7 +6746,6 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   const [sel, setSel] = useState(null);
   const [ord, setOrd] = useState({ key: null, dir: 1 });
   const [pcNovo, setPcNovo] = useState("");
-  const [marc, setMarc] = useState(() => new Set());
   const ehDue = (p) => p.origem === "DUE" || p.linkedFromTmDueId || String(p.refKey || "").startsWith("T:");
   const IMP_COR = { "Baixo": "#16a34a", "Médio": "#ca8a04", "Alto": "#ea580c", "Crítico": "#dc2626" };
   /* troca de origem em qualquer item; passar de/para DNV move o item entre as listas (mantém id, execuções e material) */
