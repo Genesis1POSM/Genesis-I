@@ -7110,7 +7110,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
   );
   const CR = useMemo(() => montarTarefas(rows), [rows]);
   const [gv, setGv] = useState({ modo: "gantt", zoom: 14, frente: "Todas", concl: false });
-  const [vf, setVf] = useState({ areas: [], etapas: [], origens: [], modo: "matriz", cel: null });
+  const [vf, setVf] = useState({ areas: [], etapas: [], origens: [], modo: "dash", cel: null });
   const concluirTarefa = (t) => { const r = rows.find((x) => x.key === t.rowKey); if (r) set(r, { acoes: acoesDe(r.raw).map((a) => (a.id === t.id ? { ...a, status: "Concluída" } : a)) }); };
   const barraCrono = (ativo) => (
     <div style={{ display: "flex", gap: 6, marginBottom: 10, alignItems: "center", flexWrap: "wrap" }}>
@@ -7325,26 +7325,20 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     const areasOp = [...new Set(rows.map((r) => String(r.area || "").trim() || "Sem área"))].sort((a, b) => a.localeCompare(b, "pt"));
     const filtrosV = (
       <div className="g-panel" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-        <button className={"g-btn g-keep" + (vf.modo === "matriz" ? " primary" : "")} onClick={() => setVf((p) => ({ ...p, modo: "matriz" }))}>Matriz</button>
         <button className={"g-btn g-keep" + (vf.modo === "doc" ? " primary" : "")} onClick={() => setVf((p) => ({ ...p, modo: "doc" }))}>⚓ Docagem × Parada Técnica</button>
-        <button className={"g-btn g-keep" + (vf.modo === "dash" ? " primary" : "")} onClick={() => setVf((p) => ({ ...p, modo: "dash" }))}>📊 Dashboard de análises</button>
+        <button className={"g-btn g-keep" + (vf.modo !== "doc" ? " primary" : "")} onClick={() => setVf((p) => ({ ...p, modo: "dash" }))}>📊 Dashboard de análises</button>
         <div className="g-field" style={{ margin: 0 }}><label>Área</label><MultiSelectStatus options={areasOp} selected={vf.areas} onChange={(v) => setVf((p) => ({ ...p, areas: v }))} /></div>
         <div className="g-field" style={{ margin: 0 }}><label>Origem</label><MultiSelectStatus options={FUNIL_ORIGENS} selected={vf.origens} onChange={(v) => setVf((p) => ({ ...p, origens: v }))} /></div>
         <div className="g-field" style={{ margin: 0 }}><label>Etapa</label><MultiSelectStatus options={["Para analisar", "Para programar", "Programado"]} selected={vf.etapas} onChange={(v) => setVf((p) => ({ ...p, etapas: v }))} /></div>
         <span className="g-muted" style={{ marginLeft: "auto", fontSize: 12 }}>{base.length} itens em aberto</span>
-        <button className="g-btn g-keep" onClick={() => exportarVisao()} title="Exporta em Excel a matriz, a lista de itens, Docagem × Parada Técnica e os números do dashboard (respeitando os filtros desta tela)">📥 Exportar planilha</button>
+        <button className="g-btn g-keep" onClick={() => exportarVisao()} title="Exporta em Excel as abas Porto, Parada Técnica e Docagem, a lista de itens e o resumo (respeitando os filtros desta tela)">📥 Exportar planilha</button>
       </div>
     );
     const nomeDecs = (r) => (r.decs.length ? r.decs.join(" + ") : "Sem decisão");
     const itemLinha = (r) => ({ "Manutenção": r.nome, "Origem": r.origem, "Categoria": catsR(r).join(" + "), "Decisão": nomeDecs(r), "Impacto": r.impacto && r.impacto !== "—" ? r.impacto : "", "Área": r.area || "", "Etapa": etapaDe(r), "Duração (h)": Math.round(Number(durEfH(r.decs, r.duracaoH)) || 0), "Material?": r.material ? "Sim" : "Não", "Programação": pcTxt(r) });
     const exportarVisao = () => {
       const wb = XLSX.utils.book_new();
-      const cab = ["Categoria", ...DECS, "Total"];
-      const linhas = CATS.map((c) => [c, ...DECS.map((d) => celula(c, d).length), base.filter((r) => catsR(r).includes(c)).length]);
-      linhas.push(["Total", ...DECS.map((d) => base.filter((r) => decsR(r).includes(d)).length), base.length]);
-      const horasL = CATS.map((c) => [c, ...DECS.map((d) => horas(celula(c, d))), horas(base.filter((r) => catsR(r).includes(c)))]);
-      const ws1 = XLSX.utils.aoa_to_sheet([["Quantidade de itens (categoria × decisão)"], cab, ...linhas, [], ["Horas estimadas (categoria × decisão)"], cab, ...horasL]);
-      XLSX.utils.book_append_sheet(wb, ws1, "Categoria x Decisão");
+      ["Porto", "Parada Técnica", "Docagem"].forEach((d) => { const l = base.filter((r) => r.decs.includes(d)); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(l.length ? l.map(itemLinha) : [{ "Manutenção": "(nenhum item)" }]), d); });
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(base.map(itemLinha)), "Itens");
       const univ = base.filter((r) => r.cats.includes("Docagem"));
       const pt = univ.filter((r) => r.decs.includes("Porto") || r.decs.includes("Parada Técnica"));
@@ -7354,7 +7348,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(resumo), "Resumo");
       XLSX.writeFile(wb, `genesis-visao-categoria-decisao-${todayISO()}.xlsx`);
     };
-    if (vf.modo === "dash") {
+    if (vf.modo !== "doc") {
       const hT = horas(base); const semD = base.filter((r) => !r.decs.length); const crit = base.filter((r) => r.impacto === "Crítico");
       const matPend = base.filter((r) => r.material && !(r.raw || {}).matRecebido);
       const etaVenc = matPend.filter((r) => (r.raw || {}).matEta && (r.raw || {}).matEta < hojeISO);
@@ -7381,20 +7375,33 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           <b>Itens por decisão</b> <span className="g-muted" style={{ fontSize: 12 }}>(horas estimadas ao lado)</span>
           <div style={{ marginTop: 8 }}>{porDec.map(([d, l]) => barra(d, l.length, maxD, CORES[d], horas(l) + " h"))}</div>
         </div>
-        <div className="g-panel">
-          <b>Categoria × decisão</b>
-          <table className="g-table" style={{ marginTop: 6 }}><thead><tr><th>Categoria</th>{DECS.map((d) => <th key={d} style={{ textAlign: "center" }}>{d}</th>)}<th style={{ textAlign: "center" }}>Total</th></tr></thead><tbody>
-            {CATS.map((c) => <tr key={c}><td><b>{c}</b></td>{DECS.map((d) => { const n = celula(c, d).length; return <td key={d} style={{ textAlign: "center", background: n ? CORES[d] + "22" : undefined }}>{n || "—"}</td>; })}<td style={{ textAlign: "center", fontWeight: 700 }}>{base.filter((r) => catsR(r).includes(c)).length}</td></tr>)}
-          </tbody></table>
-        </div>
-        <div className="g-panel">
-          <b>Docagem: o que pode ser feito fora do estaleiro</b>
-          <div style={{ marginTop: 8 }}>
-            {barra("Porto / Parada Técnica", pt.length, univ.length, "#0d9488", horas(pt) + " h")}
-            {barra("Docagem (estaleiro)", doc.length, univ.length, "#7c3aed", horas(doc) + " h")}
-            {barra("Sem decisão definida", univ.filter((r) => !r.decs.length).length, univ.length, "#94a3b8")}
-          </div>
-        </div>
+        {[["Porto", "⚓ Porto", "Itens decididos para serem feitos no Porto"], ["Parada Técnica", "🛠 Parada Técnica", "Itens decididos para a Parada Técnica"], ["Docagem", "🚢 Docagem (estaleiro)", "Itens decididos para a Docagem"]].map(([dec, tit, sub]) => {
+          const L = base.filter((r) => r.decs.includes(dec)); const cor = CORES[dec];
+          const crL = L.filter((r) => r.impacto === "Crítico"); const mp = L.filter((r) => r.material && !(r.raw || {}).matRecebido); const prog = L.filter((r) => (r.execs || []).length);
+          const porCat = [...FUNIL_CATEGORIAS, "Sem categoria"].map((c) => [c, L.filter((r) => catsR(r).includes(c))]);
+          const aL = Object.entries(L.reduce((m, r) => { const a = String(r.area || "").trim() || "Sem área"; (m[a] = m[a] || []).push(r); return m; }, {})).sort((x, y) => y[1].length - x[1].length).slice(0, 5);
+          return (
+            <div className="g-panel" key={dec} style={{ borderTop: "4px solid " + cor }}>
+              <div style={{ fontWeight: 800, fontSize: 14, color: cor }}>{tit} <span className="g-muted" style={{ fontWeight: 400, fontSize: 12 }}>· {sub}</span></div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 10, margin: "8px 0" }}>
+                {kpi("Itens", L.length, horas(L) + " h estimadas", cor)}
+                {kpi("Programados", prog.length, "com Port Call/data", "#2563eb")}
+                {kpi("A programar", L.length - prog.length, "decididos, sem Port Call", "#b45309")}
+                {kpi("Impacto crítico", crL.length, "", "#b91c1c")}
+                {kpi("Material pendente", mp.length, "aguardando chegada", "#7c2d12")}
+              </div>
+              {L.length === 0 ? <div className="g-muted">Nenhum item com decisão {dec}.</div> : <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 18 }}>
+                <div><b style={{ fontSize: 12.5 }}>Por categoria</b><div style={{ marginTop: 6 }}>{porCat.map(([c, l]) => barra(c, l.length, L.length, cor, horas(l) + " h"))}</div></div>
+                <div><b style={{ fontSize: 12.5 }}>Principais áreas</b><div style={{ marginTop: 6 }}>{aL.map(([a, l]) => barra(a, l.length, aL[0][1].length, cor, horas(l) + " h"))}</div></div>
+              </div>}
+              {L.length > 0 && <details style={{ marginTop: 10 }}><summary style={{ cursor: "pointer", fontWeight: 700, fontSize: 12.5 }}>Ver os {L.length} itens</summary>
+                <table className="g-table" style={{ marginTop: 6 }}><thead><tr><th>Manutenção</th><th>Origem</th><th>Categoria</th><th>Impacto</th><th>Área</th><th>Etapa</th><th>Horas</th></tr></thead><tbody>
+                  {L.map((r) => <tr key={r.key} className="tbl-row" style={{ cursor: "pointer" }} onClick={() => setSel(r.key)}><td style={{ whiteSpace: "normal" }}><b>{r.nome}</b></td><td>{r.origem}</td><td>{catsR(r).join(" + ")}</td><td>{r.impacto || "—"}</td><td>{r.area || "—"}</td><td>{etapaDe(r)}</td><td>{Math.round(Number(durEfH(r.decs, r.duracaoH)) || 0)}</td></tr>)}
+                </tbody></table></details>}
+            </div>
+          );
+        })}
+        <div className="g-muted" style={{ fontSize: 11.5 }}>Itens com mais de uma decisão (ex.: Porto + Parada Técnica) aparecem em cada bloco correspondente.</div>
         <div className="g-panel">
           <b>Áreas com mais itens em aberto</b>
           <div style={{ marginTop: 8 }}>{areas.map(([a, l]) => barra(a, l.length, areas[0][1].length, "#2563eb", l.filter((r) => !r.decs.length).length + " s/ decisão"))}</div>
@@ -7441,28 +7448,6 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
           <table className="g-table" style={{ marginTop: 6 }}><thead><tr><th>Manutenção</th><th>Origem</th><th>Decisão</th><th>Impacto</th><th>Área</th><th>Duração (h)</th><th>Material</th><th>Etapa</th><th>Programação</th></tr></thead><tbody>
             {lista.map((r) => <tr key={r.key} className="tbl-row" style={{ cursor: "pointer" }} onClick={() => setSel(r.key)}><td style={{ whiteSpace: "normal" }}><b>{r.nome}</b></td><td>{r.origem}</td><td style={{ whiteSpace: "normal" }}>{r.decs.join(" + ") || "—"}</td><td>{r.impacto && r.impacto !== "—" ? r.impacto : "—"}</td><td style={{ whiteSpace: "normal" }}>{r.area || "—"}</td><td>{Math.round(Number(durEfH(r.decs, r.duracaoH)) || 0)}</td><td>{r.material ? "Sim" : "Não"}</td><td>{etapaDe(r)}</td><td style={{ whiteSpace: "normal" }}>{pcTxt(r) || "—"}</td></tr>)}
           </tbody></table></div>
-        {drawer}</>;
-    }
-    if (vf.modo !== "doc") {
-      return <>{filtrosV}
-        <div className="g-panel" style={{ overflowX: "auto" }}>
-          <div style={{ display: "grid", gridTemplateColumns: `130px repeat(${DECS.length}, minmax(120px,1fr)) 70px`, gap: 6 }}>
-            <div />{DECS.map((d) => <div key={d} style={{ textAlign: "center", fontWeight: 700, padding: 6, background: "#dbe4f5", borderRadius: 8, fontSize: 12 }}>{d}</div>)}<div style={{ textAlign: "center", fontWeight: 700, padding: 6 }}>Total</div>
-            {CATS.map((c) => {
-              const itensC = base.filter((r) => catsR(r).includes(c)); if (c === "Sem categoria" && !itensC.length) return null;
-              return [<div key={c} style={{ fontWeight: 800, padding: "12px 8px", background: "#dbe4f5", borderRadius: 8 }}>{c}</div>,
-                ...DECS.map((d) => { const l = celula(c, d); const cr = l.filter((r) => r.impacto === "Crítico").length; const ativa = vf.cel && vf.cel[0] === c && vf.cel[1] === d;
-                  if (!l.length) return <div key={c + d} style={{ minHeight: 84, borderRadius: 8, background: "#f4f6fa", opacity: .55 }} />;
-                  return <div key={c + d} onClick={() => setVf((p) => ({ ...p, cel: ativa ? null : [c, d] }))} style={{ minHeight: 84, borderRadius: 8, padding: "8px 10px", cursor: "pointer", border: ativa ? "2px solid #3b82f6" : "1px solid var(--border)", background: cr >= 3 ? "#fff1f1" : "#fff" }}><div style={{ fontSize: 24, fontWeight: 800 }}>{l.length}</div><div className="g-muted" style={{ fontSize: 11.5 }}>{horas(l) ? `${horas(l)} h` : "—"}</div>{cr > 0 && <span style={{ fontSize: 10.5, fontWeight: 700, padding: "1px 8px", borderRadius: 10, background: "#dc2626", color: "#fff" }}>{cr} crítico{cr > 1 ? "s" : ""}</span>}</div>; }),
-                <div key={c + "t"} style={{ textAlign: "center", fontWeight: 800, fontSize: 16, paddingTop: 28 }}>{itensC.length}</div>];
-            })}
-          </div>
-          <div className="g-muted" style={{ fontSize: 11.5, marginTop: 8 }}>Cada célula: quantidade de itens, horas estimadas e críticos. Itens com mais de uma decisão ou categoria aparecem em cada uma. Clique numa célula para ver a lista. Vermelho = 3 ou mais críticos.</div>
-        </div>
-        {sel && <div className="g-panel"><b>{vf.cel[0]} × {vf.cel[1]}</b> <span className="g-muted">· {sel.length} itens</span>
-          <table className="g-table" style={{ marginTop: 6 }}><thead><tr><th>Manutenção</th><th>Origem</th><th>Impacto</th><th>Área</th><th>Etapa</th><th>Programação</th></tr></thead><tbody>
-            {sel.map((r) => <tr key={r.key} className="tbl-row" style={{ cursor: "pointer" }} onClick={() => setSel(r.key)}><td style={{ whiteSpace: "normal" }}><b>{r.nome}</b></td><td><span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: ORIG_COR[r.origem] || "#64748b", color: "#fff" }}>{r.origem}</span></td><td>{r.impacto && r.impacto !== "—" ? r.impacto : "—"}</td><td>{r.area || "—"}</td><td>{etapaDe(r)}</td><td>{pcTxt(r) || "—"}</td></tr>)}
-          </tbody></table></div>}
         {drawer}</>;
     }
     /* prontidão e janelas */
