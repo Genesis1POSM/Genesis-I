@@ -1288,6 +1288,87 @@ function LoginScreen({ onLogin }) {
   );
 }
 
+
+/* ============================================================
+   HISTÓRICO — alterações, excluídos (restaurar) e itens novos
+   ============================================================ */
+const COL_NOME = { workPackages: "Serviços", planningItems: "Mapeamento (Operação)", docagemItems: "Mapeamento (Docagem)", materials: "Materiais", payments: "Pagamentos", serviceInvoices: "Notas de serviço", portcallReqs: "Requisições Port Call", reparoItens: "Reparo e Retorno", certificacoes: "Certificações", tmFailures: "Failure Reports" };
+const fmtDH = (t) => { try { const d = new Date(t); return d.toLocaleDateString("pt-BR") + " " + d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }); } catch (_) { return t || ""; } };
+const fmtVal = (v) => { if (v === null || v === undefined || v === "") return "—"; const t = typeof v === "object" ? JSON.stringify(v) : String(v); return t.length > 70 ? t.slice(0, 70) + "…" : t; };
+function HistoricoModal({ onClose, colunas }) {
+  const inp = { padding: "6px 8px", border: "1px solid var(--border)", borderRadius: 6, fontSize: 12.5, background: "var(--panel, #fff)", color: "inherit" };
+  const [log, setLog] = useState(null); const [erro, setErro] = useState("");
+  const [aba, setAba] = useState("novos"); const [q, setQ] = useState(""); const [quem, setQuem] = useState("Todos"); const [col, setCol] = useState("Todas"); const [dias, setDias] = useState(7);
+  const [msg, setMsg] = useState("");
+  const carregar = () => { setLog(null); apiFetch("/api/log").then((r) => r.json()).then((j) => setLog(j.log || [])).catch(() => setErro("Não foi possível carregar o histórico.")); };
+  useEffect(carregar, []);
+  const existe = (c, id) => { const x = colunas[c]; return !!x && x[0].some((i) => String(i.id) === String(id)); };
+  const restaurar = (c, it) => {
+    const x = colunas[c]; if (!x) { setMsg("Esta lista não pode ser restaurada daqui."); return; }
+    if (existe(c, it.id)) { setMsg("O item já existe."); return; }
+    x[1]((p) => [...p, it.obj]); setMsg(`✔ "${it.nome}" restaurado.`); setTimeout(() => setMsg(""), 4000);
+  };
+  const desfazer = (c, it) => {
+    const x = colunas[c]; if (!x || !existe(c, it.id)) { setMsg("O item não existe mais."); return; }
+    const volta = {}; Object.entries(it.campos || {}).forEach(([k, v]) => { if (v) volta[k] = v[0] === null ? undefined : v[0]; });
+    x[1]((p) => p.map((i) => (String(i.id) === String(it.id) ? { ...i, ...volta } : i))); setMsg(`✔ Alteração de "${it.nome}" desfeita.`); setTimeout(() => setMsg(""), 4000);
+  };
+  const lim = Date.now() - dias * 86400000;
+  const lista = (log || []).filter((e) => (quem === "Todos" || e.user === quem) && (col === "Todas" || e.col === col) && (aba === "alt" || aba === "novos" ? new Date(e.t).getTime() >= lim : true)
+    && (aba === "novos" ? e.tipo === "add" : aba === "excl" ? e.tipo === "del" : true));
+  const usuarios = [...new Set((log || []).map((e) => e.user))];
+  const filtraQ = (it) => !q || String(it.nome || "").toLowerCase().includes(q.toLowerCase());
+  const cor = { add: ["#dcfce7", "#166534", "➕ Novo"], del: ["#fee2e2", "#991b1b", "🗑 Excluído"], mod: ["#dbeafe", "#1e40af", "✏ Alterado"] };
+  return (
+    <div className="genesis" style={{ position: "fixed", inset: 0, zIndex: 200, background: "rgba(0,0,0,.45)", minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center" }} onClick={onClose}>
+      <div className="g-panel" style={{ width: "min(1000px, 96vw)", maxHeight: "90vh", display: "flex", flexDirection: "column", padding: 0 }} onClick={(e) => e.stopPropagation()}>
+        <div style={{ padding: "12px 16px", display: "flex", alignItems: "center", gap: 10, borderBottom: "1px solid var(--border)" }}>
+          <span style={{ fontWeight: 800, fontSize: 15 }}>🕘 Histórico de alterações</span>
+          {[["novos", "🆕 Itens novos"], ["excl", "🗑 Excluídos (restaurar)"], ["alt", "✏ Todas as alterações"]].map(([k, l]) => <button key={k} className={"g-btn g-keep" + (aba === k ? " primary" : "")} onClick={() => setAba(k)}>{l}</button>)}
+          <span style={{ marginLeft: "auto", cursor: "pointer" }} className="g-btn ghost" onClick={onClose}><X size={15} /></span>
+        </div>
+        <div style={{ padding: "10px 16px", display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", borderBottom: "1px solid var(--border)" }}>
+          <input style={{ ...inp, width: 200 }} placeholder="🔍 buscar item" value={q} onChange={(e) => setQ(e.target.value)} />
+          <select style={{ ...inp, width: 160 }} value={quem} onChange={(e) => setQuem(e.target.value)}><option>Todos</option>{usuarios.map((u) => <option key={u}>{u}</option>)}</select>
+          <select style={{ ...inp, width: 200 }} value={col} onChange={(e) => setCol(e.target.value)}><option value="Todas">Todas as listas</option>{Object.entries(COL_NOME).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+          {aba !== "excl" && <select style={{ ...inp, width: 140 }} value={dias} onChange={(e) => setDias(Number(e.target.value))}><option value={1}>Último dia</option><option value={7}>7 dias</option><option value={30}>30 dias</option><option value={3650}>Tudo</option></select>}
+          <button className="g-btn g-keep" onClick={carregar}>↻ Atualizar</button>
+          {msg && <b style={{ color: "var(--ok)", fontSize: 12.5 }}>{msg}</b>}
+        </div>
+        <div style={{ overflow: "auto", padding: "8px 16px 16px" }}>
+          {erro && <div style={{ color: "var(--crit)" }}>{erro}</div>}
+          {!log && !erro && <div className="g-muted">Carregando…</div>}
+          {log && !lista.length && <div className="g-muted" style={{ padding: 12 }}>Nada registrado para este filtro. (O histórico começa a valer a partir da instalação desta versão.)</div>}
+          {lista.map((e, i) => {
+            const its = e.itens.filter(filtraQ); if (!its.length) return null; const c = cor[e.tipo];
+            return (
+              <div key={i} style={{ borderBottom: "1px solid var(--border)", padding: "8px 0" }}>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12.5, flexWrap: "wrap" }}>
+                  <span style={{ background: c[0], color: c[1], fontWeight: 700, fontSize: 11, padding: "2px 8px", borderRadius: 10 }}>{c[2]}{e.total > 1 ? ` (${e.total})` : ""}</span>
+                  <b>{COL_NOME[e.col] || e.col}</b><span className="g-muted">por</span><b>{e.user}</b><span className="g-muted">em {fmtDH(e.t)}</span>
+                  {e.tipo === "del" && its.length > 1 && <button className="g-btn g-keep" style={{ marginLeft: "auto" }} onClick={() => { let n = 0; const x = colunas[e.col]; if (!x) return; const falt = its.filter((it) => !existe(e.col, it.id)); x[1]((p) => [...p, ...falt.map((it) => it.obj)]); n = falt.length; setMsg(`✔ ${n} item(ns) restaurado(s).`); }}>↩ Restaurar todos</button>}
+                </div>
+                <div style={{ marginTop: 4, fontSize: 12 }}>
+                  {its.slice(0, 60).map((it) => (
+                    <div key={it.id} style={{ padding: "3px 0 3px 10px", display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+                      <span style={{ fontWeight: 600 }}>{it.nome || it.id}</span>
+                      {e.tipo === "mod" && Object.entries(it.campos || {}).slice(0, 4).map(([k, v]) => <span key={k} className="g-muted">· {k}: {v ? `${fmtVal(v[0])} → ${fmtVal(v[1])}` : "(texto longo)"}</span>)}
+                      {e.tipo === "mod" && it.n > 4 && <span className="g-muted">+{it.n - 4} campo(s)</span>}
+                      {e.tipo === "del" && (existe(e.col, it.id) ? <span style={{ color: "var(--ok)" }}>✔ já existe</span> : <button className="g-btn g-keep" style={{ padding: "1px 8px", fontSize: 11.5 }} onClick={() => restaurar(e.col, it)}>↩ Restaurar</button>)}
+                      {e.tipo === "mod" && Object.values(it.campos || {}).some((v) => v) && existe(e.col, it.id) && <button className="g-btn g-keep" style={{ padding: "1px 8px", fontSize: 11.5 }} onClick={() => desfazer(e.col, it)}>↩ Desfazer</button>}
+                    </div>
+                  ))}
+                  {its.length > 60 && <div className="g-muted" style={{ paddingLeft: 10 }}>… e mais {its.length - 60}</div>}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function TrocarSenhaModal({ obrigatorio, onClose, onNovoToken }) {
   const [at, setAt] = useState(""); const [n1, setN1] = useState(""); const [n2, setN2] = useState("");
   const [erro, setErro] = useState(""); const [busy, setBusy] = useState(false);
@@ -1698,6 +1779,7 @@ export default function Root() {
   const [token, setToken] = useState(() => tokenGet());
   const [mustChange, setMustChange] = useState(false);
   const [trocandoSenha, setTrocandoSenha] = useState(false);
+  const [verHistorico, setVerHistorico] = useState(false);
   const sair = () => { tokenSet(""); setToken(""); setCurrentUser(null); setUsers([]); setLoaded(false); setSaveEnabled(false); setMustChange(false); };
   React.useEffect(() => { const h = () => { setToken(""); setCurrentUser(null); setUsers([]); setLoaded(false); setSaveEnabled(false); }; window.addEventListener("genesis-401", h); return () => window.removeEventListener("genesis-401", h); }, []);
   /* usuários/permissões: salvos por um canal próprio, leve e imediato (não dependem do salvamento grande de todo o sistema) */
@@ -1935,10 +2017,11 @@ export default function Root() {
   return (
     <>
     {trocandoSenha && <TrocarSenhaModal onClose={() => setTrocandoSenha(false)} onNovoToken={(t) => setToken(t)} />}
+    {verHistorico && <HistoricoModal onClose={() => setVerHistorico(false)} colunas={{ workPackages: [workPackages, podeK("workPackages") ? setWorkPackages : noop], planningItems: [planningItems, podeK("planningItems") ? setPlanningItems : noop], docagemItems: [docagemItems, podeK("docagemItems") ? setDocagemItems : noop], materials: [materials, podeK("materials") ? setMaterials : noop], payments: [payments, podeK("payments") ? setPayments : noop], serviceInvoices: [serviceInvoices, podeK("serviceInvoices") ? setServiceInvoices : noop], portcallReqs: [portcallReqs, podeK("portcallReqs") ? setPortcallReqs : noop], reparoItens: [reparoItens, podeK("reparoItens") ? setReparoItens : noop], certificacoes: [certificacoes, podeK("certificacoes") ? setCertificacoes : noop], tmFailures: [tmFailures, podeK("tmFailures") ? setTmFailures : noop] }} />}
     <SaveCtx.Provider value={isAdminUser(currentUser) ? (saveStatus === "erro" ? "pend" : saveStatus) : "oculto"}>
     <Genesis
       currentUser={currentUser}
-      onLogout={sair} onTrocarSenha={() => setTrocandoSenha(true)}
+      onLogout={sair} onTrocarSenha={() => setTrocandoSenha(true)} onHistorico={() => setVerHistorico(true)}
       readOnly={roMode} editTabs={roMode ? (currentUser?.editTabs || []) : null}
       users={users} setUsers={isAdminUser(currentUser) ? setUsers : noop} usersSave={usersSave} salvarUsuarios={salvarUsuariosAgora}
       workPackages={workPackages} setWorkPackages={podeK("workPackages") ? setWorkPackages : noop}
@@ -1972,7 +2055,7 @@ export default function Root() {
 /* ============================================================
    MAIN APP
    ============================================================ */
-function Genesis({ currentUser, onLogout, onTrocarSenha, readOnly: readOnlyBase, editTabs, users, setUsers,
+function Genesis({ currentUser, onLogout, onTrocarSenha, onHistorico, readOnly: readOnlyBase, editTabs, users, setUsers,
   usersSave, salvarUsuarios, workPackages, setWorkPackages, materials, setMaterials, matReqs, setMatReqs, setMatDeleted, payments, setPayments,
   serviceInvoices, setServiceInvoices, portCallMeta, setPortCallMeta,
   opCategories, setOpCategories, exchangeRate, setExchangeRate,
@@ -3148,6 +3231,7 @@ function Genesis({ currentUser, onLogout, onTrocarSenha, readOnly: readOnlyBase,
         </div>
         {allowedTabs.includes("tmmaster") && <AlertaVencimentos itens={alertaItens} dias={alertaDias} setDias={setAlertaDias} incluirVencidos={alertaVencidos} setIncluirVencidos={setAlertaVencidos} onAbrir={abrirTmMaster} />}
         {currentUser && <span style={{ fontSize: 12, whiteSpace: "nowrap", color: "var(--navbar-text)" }}>{currentUser.name}{readOnlyBase ? (Array.isArray(editTabs) && editTabs.length ? " (edição parcial)" : " (somente leitura)") : ""}</span>}
+        {onHistorico && <div className="g-logout" onClick={onHistorico} title="Histórico: itens novos, alterações e excluídos (restaurar)">🕘 Histórico</div>}
         {onTrocarSenha && <div className="g-logout" onClick={onTrocarSenha} title="Alterar minha senha"><Lock size={14} />Senha</div>}
         {onLogout && <div className="g-logout" onClick={onLogout}><LogOut size={14} />Sair</div>}
       </div>
@@ -6741,7 +6825,7 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
     return (
       <div style={{ position: "fixed", right: 18, top: 86, bottom: 18, width: 580, zIndex: 60, background: "var(--panel, #fff)", border: "1px solid var(--border)", borderRadius: 12, boxShadow: "0 14px 40px rgba(20,30,60,.28)", display: "flex", flexDirection: "column" }}>
         <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--border)", display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start" }}>
-          <div><div style={{ fontWeight: 800, fontSize: 14 }}>{r.nome}</div><div className="g-muted" style={{ fontSize: 11.5 }}>{etapaDe(r)} · {r.origem}{r.cats.length ? ` · ${r.cats.join(", ")}` : ""}</div>{r.info && <div className="g-muted" style={{ fontSize: 11, marginTop: 2 }}>{r.info}</div>}</div>
+          <div><div style={{ fontWeight: 800, fontSize: 14 }}>{r.nome}</div><div className="g-muted" style={{ fontSize: 11.5 }}>{etapaDe(r)} · {r.origem}{r.cats.length ? ` · ${r.cats.join(", ")}` : ""}</div>{r.info && <div className="g-muted" style={{ fontSize: 11, marginTop: 2 }}>{r.info}</div>}{(w._criadoPor || w._altPor) && <div className="g-muted" style={{ fontSize: 11, marginTop: 2 }}>{w._criadoPor && <>🆕 Criado por <b>{w._criadoPor}</b> em {fmtDH(w._criadoEm)}</>}{w._altPor && <>{w._criadoPor ? " · " : ""}✏ Última alteração por <b>{w._altPor}</b> em {fmtDH(w._altEm)}</>}</div>}</div>
           <span className="g-btn ghost" onClick={() => setSel(null)} title="Fechar"><X size={15} /></span>
         </div>
         <div style={{ padding: "12px 16px", overflow: "auto", flex: 1 }}>
@@ -7003,6 +7087,8 @@ function FunilManutencaoView({ soDoc, tmDue, tmFailures, stage, setStage, planni
                       <td style={{ whiteSpace: "normal" }}>{r.area || <span className="g-muted">—</span>}</td>
                       <td style={{ whiteSpace: "normal" }}>{pcTxt(r) || <span className="g-muted">—</span>}</td>
                       <td style={{ whiteSpace: "nowrap" }}>
+                        {(r.raw || {})._criadoEm && Date.now() - new Date(r.raw._criadoEm).getTime() < 3 * 86400000 && <span title={`Criado por ${r.raw._criadoPor} em ${fmtDH(r.raw._criadoEm)}`} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 7px", borderRadius: 10, background: "#dcfce7", color: "#166534", marginRight: 4 }}>🆕 Novo</span>}
+                        {(r.raw || {})._altPor && <span title={`Última alteração: ${r.raw._altPor} em ${fmtDH(r.raw._altEm)}`} className="g-muted" style={{ fontSize: 10.5, marginRight: 4 }}>✏ {r.raw._altPor}</span>}
                         {r.material && (() => { const w3 = r.raw || {}; const rec = !!w3.matRecebido; return <span title={rec ? "Material recebido" + (w3.matRecebidoData ? " em " + isoBR(w3.matRecebidoData) : "") : w3.matEta ? "ETA " + isoBR(w3.matEta) : "Material pendente"} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: rec ? "#d1fae5" : "#fff3d6", color: rec ? "#047857" : "#9a6200", marginRight: 4 }}>{rec ? "✔ Material recebido" : w3.matEta ? "Material · ETA " + isoBR(w3.matEta).slice(0, 5) : "Material"}</span>; })()}
                         {(r.raw || {}).svcCond && <span title={(r.raw || {}).svcObs || "Serviço condicionado à chegada do material"} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: "#ffedd5", color: "#c2410c", marginRight: 4 }}>⏳ Aguarda material</span>}
                         {(!r.material || (r.raw || {}).svcCond) && (() => { const w2 = r.raw || {}; const c = w2.svcContrato; const pend = c === "Não" && !(w2.svcRc && w2.svcMd === "Sim" && w2.svcEmpresa); const txt = c === "Sim" ? "🛠 Contrato" : c === "Não" ? (pend ? "🛠 Spot · pendente" : "🛠 Spot") : "🛠 Serviço"; return <span title={c === "Não" ? `RC: ${w2.svcRc || "—"} · MD: ${w2.svcMd === "Sim" ? "enviada" + (w2.svcMdData ? " em " + isoBR(w2.svcMdData) : "") : "não enviada"} · Empresa: ${w2.svcEmpresa || "—"}` : "Item sem material = serviço"} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: c === "Não" ? (pend ? "#fef3c7" : "#fce7f3") : c === "Sim" ? "#dcfce7" : "#e5e7eb", color: c === "Não" ? (pend ? "#b45309" : "#9d174d") : c === "Sim" ? "#166534" : "#374151", marginRight: 4 }}>{txt}</span>; })()}
